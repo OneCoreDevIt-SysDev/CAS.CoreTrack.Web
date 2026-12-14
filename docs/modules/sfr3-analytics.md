@@ -28,9 +28,9 @@ Old portal paths are under `C:\Users\Ralph.Magat\repos\core-ops-portal` (read on
 
 Carried over (verified in the old code):
 
-- Health bands Green 80 / Yellow 60 / Red / Grey (BR-SFR3-002; `sfr3/constants/analytics.js:7`,
-  `sfr3/utils/analytics.js:106-112`).
-- The at-risk watchlist, three triggers (BR-SFR3-003; `sfr3/constants/analytics.js:184-185`,
+- Health bands Green 80 / Yellow 60 / Red / Grey by score (BR-SFR3-002; `sfr3/constants/analytics.js:7`,
+  `sfr3/utils/analytics.js:106-112`). The old stored-colour override is NOT carried over (ruling R9).
+- The at-risk watchlist, three triggers, now listing every trigger that fired (ruling R10; BR-SFR3-003; `sfr3/constants/analytics.js:184-185`,
   `sfr3/utils/analytics.js:664-676`).
 - The month / quarter / year reporting grain with partial-period coverage
   (`sfr3/utils/analytics.js:17-23, 49-57, 309-317`; `constants/analytics.js` `monthsPerPeriod`).
@@ -42,12 +42,15 @@ Carried over (verified in the old code):
 - Two permissions only, `sfr3.view` and `sfr3.create` (BR-SFR3-001; `Sfr3Controller.cs:28, 173`).
 - No edit or delete of imported rows (BR-SFR3-007).
 - KPIs read from the Notes text of Performance Metric rows (`utils/analytics.js:132-155`,
-  `:492`); open question (bh).
+  `:492`); in CoreTrack they sit in the Deep Dives section only, labelled "derived from Notes"
+  (ruling R14); open question (bh).
 
 New in CoreTrack:
 
 - The match source is the Team Roster's `EmployeeSystemName` (BR-SFR3-004; schema design note 2),
-  and an unmatched name can be linked later, which fills the employee id on its existing rows.
+  a name matching two or more active roster rows is left unmatched with a note in `ErrorsJson`, and an
+  unmatched row can be linked later: the link sets `EmployeeId` on that SFR3 row only and never
+  writes the roster (ruling R11).
 - Re-uploads keep every old copy: `IsCurrent` flag, one current row per person + period + cadence,
   in one transaction (BR-SFR3-005). The old import only inserted and doubled the figures.
 - One `ImportBatches` row per upload with the counts and the rejected rows, so a bad row is never
@@ -58,10 +61,11 @@ New in CoreTrack:
 
 Spec versus old portal differences (all in `docs/BUSINESS-RULES.md`, open questions (bc) to (bh)):
 
-- The old month-grain band lets the uploaded `Color` override the score (bc).
+- The old month-grain band lets the uploaded `Color` override the score; CoreTrack bands by score
+  only and shows `Color` only in the Scorecard Aggregate table (ruling R9, bc).
 - The watchlist "drop of 10" is against the last earlier period that has a score, and the Red
   streak and the period average depend on the grain (bd).
-- Matching source and duplicates (be); cadence in the re-upload key (bf); whole-file versus
+- Matching source, duplicate names and the link behaviour (be); cadence in the re-upload key (bf); whole-file versus
   per-row rejection and blank cadence (bg); the Notes KPIs are not in the spec (bh).
 
 ## Main entities
@@ -96,8 +100,8 @@ There is no record lifecycle (no Pending, Completed or signature). The data move
 1. Import: Admin, OM or BPM uploads a file; the server reads it, matches each name (BR-SFR3-004),
    rejects bad rows (BR-SFR3-006), and in one transaction replaces current copies and inserts the
    new rows (BR-SFR3-005).
-2. Link: an unmatched name is linked to an employee; the employee id is filled on that name's
-   existing rows (BR-SFR3-004).
+2. Link: an unmatched row is linked to an employee; the employee id is set on that SFR3 row only,
+   the roster is not written (BR-SFR3-004, ruling R11).
 3. Read: the dashboard and the two lists read `IsCurrent = 1` rows only.
 4. Correct: re-import the corrected row. No edit, no delete (BR-SFR3-007).
 
@@ -128,11 +132,12 @@ Real values; test names follow the ID, for example `BR_SFR3_002_Score80_IsGreen`
 - BR-SFR3-002: Given a score of 80, then Green; 79.99, then Yellow; 60, then Yellow; 59.99, then
   Red; 0, then Red; no score (null), then Grey.
 - BR-SFR3-002: Given a score of 79.999 stored as DECIMAL(6,3), then Yellow (no rounding to 80).
-- BR-SFR3-002 (stand-in for (bc)): Given a month-grain row with score 55 and `Color` "green", then
-  the employee's band is Green; given `Color` empty or "purple", then the band comes from the score
-  (Red); given `Color` "gray", then Grey.
+- BR-SFR3-002 (stand-in for (bc), ruling R9): Given a month-grain Scorecard Aggregate row with
+  score 55 and `Color` "green", then the band is Red and the Aggregate table still shows "green" in
+  its Color column; given score 85 and `Color` "red", then Green; given no score and `Color`
+  "green", then Grey.
 - BR-SFR3-002: Given a quarter with monthly scores 85, 70 and 62, then the period score is 72.3
-  (average, 1 decimal) and the band is Yellow, whatever the monthly colours.
+  (average, 1 decimal) and the band is Yellow, whatever the monthly `Color` values.
 - BR-SFR3-003: Given month grain, selected period 2026-06 and an employee Red in June, then listed
   (trigger 1).
 - BR-SFR3-003: Given Red in April and May and Yellow in June (score 65, May 62, so no drop of 10),
@@ -144,6 +149,10 @@ Real values; test names follow the ID, for example `BR_SFR3_002_Score80_IsGreen`
   71 is compared with April (delta -11.0) and listed.
 - BR-SFR3-003: Given quarter grain and Red in 2026-Q1 and 2026-Q2, then listed for 2026-Q2 (2
   periods); given year grain, then only trigger 1 and trigger 3 can add anyone.
+- BR-SFR3-003 (ruling R10): Given an employee Red in June (score 62) with a May score of 75 (delta
+  -13.0), then listed once with BOTH triggers, "Red now" and "Drop of 10 or more"; given Red in May
+  and June with no drop, then "Red now" and "2 or more Red periods"; given Yellow in June with a
+  drop of 12, then only the drop trigger.
 - BR-SFR3-003: Given an employee with no row in the selected period, then not listed even if Red
   last period.
 - BR-SFR3-003: Given two listed employees with 3 and 2 consecutive Red periods, then the first is
@@ -151,9 +160,12 @@ Real values; test names follow the ID, for example `BR_SFR3_002_Score80_IsGreen`
 - BR-SFR3-004: Given the imported NAME "  jane DOE " and an active roster row with
   `EmployeeSystemName` "Jane Doe", then the row stores that employee's id; given the roster row is
   inactive, then the row is kept with no employee id and `RowsUnmatched` is counted.
-- BR-SFR3-004: Given an unmatched name linked to an employee, then every existing row with that
-  name gets the employee id; given the system name already belongs to another active roster row,
-  then 409.
+- BR-SFR3-004 (ruling R11): Given an unmatched row, when `POST /api/sfr3/unmatched/{id}/link` is
+  called with an employee id, then `EmployeeId` is set on that row only, other rows with the same
+  name are unchanged and `app.EmployeeRosters` is not written.
+- BR-SFR3-004 (ruling R11): Given the NAME "Jane Doe" and two active roster rows whose system
+  names trim and compare equal to it, then the row is imported unmatched with no employee id and
+  `ErrorsJson` carries a note naming the name.
 - BR-SFR3-004: Given the names "Jane Doe" in one upload and "JANE DOE" in the next, then the
   analytics show one person.
 - BR-SFR3-005: Given a current Scorecard Aggregate (Jane Doe, 2026-06-01, "Monthly") with score 70
@@ -190,28 +202,33 @@ refused during an Admin preview of a narrower role (ADR 0007); reads are allowed
 
 ## Endpoints
 
-Planned (Plan 08, rulings R1, R6, R7); controller names and routes are final in the plan. Swagger
-holds the full reference once built.
+Planned (Plan 08, rulings R1, R6, R7, R11). Swagger holds the full reference once built.
 
 | Method | Route | Permission | Purpose |
 |--------|-------|------------|---------|
-| GET | analytics (grain, period, filters) | `sfr3.view` | The read model computed by the pure `Sfr3Analytics` class: periods, coverage, organisation and team buckets, employee series, watchlist, rankings, KPIs (BR-SFR3-002, BR-SFR3-003) |
-| GET or POST | performance-metrics list | `sfr3.view` | Read-only list of current Performance Metric rows (BR-SFR3-007); filters startOfPeriod and cadence as the old dashboard |
-| GET or POST | scorecard-aggregates list | `sfr3.view` | Read-only list of current Scorecard Aggregate rows; filters month and scorecard cadence |
-| POST | performance-metrics import | `sfr3.create` | Upload `.xlsx`, create the batch, return the counts and rejected rows (BR-SFR3-004 to BR-SFR3-006) |
-| POST | scorecard-aggregates import | `sfr3.create` | Same for the Scorecard Aggregate file |
-| POST | unmatched-link | `sfr3.create` | Link an unmatched system name to an employee (BR-SFR3-004) |
+| POST | `/api/sfr3/imports/metrics` | `sfr3.create` | Upload the Performance Metrics `.xlsx` (multipart), create the batch, return the counts and rejected rows (BR-SFR3-004 to BR-SFR3-006) |
+| POST | `/api/sfr3/imports/aggregates` | `sfr3.create` | Same for the Scorecard Aggregate file (multipart) |
+| GET | `/api/sfr3/imports` | `sfr3.view` | Import batches, newest first |
+| GET | `/api/sfr3/imports/{id}` | `sfr3.view` | One batch with its counts and `ErrorsJson` |
+| GET | `/api/sfr3/unmatched` | `sfr3.view` | Imported rows with no employee id |
+| POST | `/api/sfr3/unmatched/{id}/link` | `sfr3.create` | Set `EmployeeId` on that SFR3 row only; never writes the roster (BR-SFR3-004, R11) |
+| GET | `/api/sfr3/metrics` | `sfr3.view` | Read-only list of Performance Metric rows, `IsCurrent = 1` by default, period and cadence filters (BR-SFR3-007) |
+| GET | `/api/sfr3/aggregates` | `sfr3.view` | Read-only list of Scorecard Aggregate rows, `IsCurrent = 1` by default, period and cadence filters; shows `Color` |
+| GET | `/api/sfr3/dashboard?grain=&period=` | `sfr3.view` | The read model from the pure `Sfr3Analytics` class: periods, coverage, organisation and team buckets, employee series, watchlist with every fired trigger, rankings, Notes KPIs (BR-SFR3-002, BR-SFR3-003) |
 
-There is no PUT or DELETE on any imported row (BR-SFR3-007). The old routes, for reference:
+Reads need `sfr3.view`; the two imports and the link need `sfr3.create` (and the Admin, OM or BPM
+check, BR-SFR3-001). There is no PUT or DELETE on any imported row (BR-SFR3-007). The old routes, for reference:
 `POST api/sfr3/import`, `POST api/sfr3/dashboard`, `POST api/sfr3scorecardaggregate/import`,
 `POST api/sfr3scorecardaggregate/dashboard`.
 
 ## Dependencies on other modules
 
 - Access (BR-ACC-001, ADR 0006): the `ScopePolicies.Sfr3` caller check; ADR 0007 for previews.
-- Team Roster (`app.EmployeeRosters.EmployeeSystemName`, BR-ACC-010): the match source.
+- Team Roster (`app.EmployeeRosters.EmployeeSystemName`, BR-ACC-010): the match source (read only here).
 - System Settings, SFR3 Employee Details (BR-SYS-001, decision #4): the place that maintains
-  employee to system-name links, built by Plan 10; the unmatched link here must write the same data.
+  employee to system-name links, built by Plan 10. The unmatched link here is separate: it sets the
+  employee id on the SFR3 row only and never writes the roster (ruling R11), so the name stays
+  unmatched on the next upload until the roster holds it.
 - Scorecard and Performance Evaluation read the same `IsCurrent = 1` rows for their SFR3 cards and
   freeze them (BR-SCR-003, BR-SCR-005, BR-PEV-010); a re-upload never changes a signed record
   (BR-SIG-008).
@@ -226,17 +243,22 @@ There is no PUT or DELETE on any imported row (BR-SFR3-007). The old routes, for
 
 ## Known gotchas
 
-To be filled in as the plan is built (Tasks 2 onward).
+To be filled in as the plan is built (Tasks 2 onward). Recorded so far:
+
+- Parity difference (ruling R9): the old dashboard let the stored `Color` override the score at
+  month grain, so a row with score 55 and Color "green" was Green there; CoreTrack bands by score
+  only (Red) and shows `Color` only in the Scorecard Aggregate table. Open question (bc).
 
 ## Open questions
 
 The lettered items are in `docs/BUSINESS-RULES.md` under "Open questions for Ralph".
 
-- (bc) Stored colour versus score at month grain (BR-SFR3-002).
+- (bc) Score-only band (stand-in) versus the old stored-colour override (BR-SFR3-002).
 - (bd) What the watchlist drop and streak compare with; period averages at quarter and year grain
   (BR-SFR3-003).
-- (be) Match source (roster versus the old system-name table), linking, duplicates, inactive
-  employees (BR-SFR3-004).
+- (be) Link sets the SFR3 row only; a duplicate active roster name leaves the row unmatched;
+  inactive employees (BR-SFR3-004).
 - (bf) Cadence in the re-upload key and in the old month de-duplication (BR-SFR3-005).
 - (bg) Whole-file or per-row rejection, blank cadence, unreadable score (BR-SFR3-006).
-- (bh) Notes KPIs are not in the spec (BR-SFR3-002, BR-SFR3-003).
+- (bh) Notes KPIs are not in the spec; placed in Deep Dives, labelled "derived from Notes"
+  (BR-SFR3-002, BR-SFR3-003).
