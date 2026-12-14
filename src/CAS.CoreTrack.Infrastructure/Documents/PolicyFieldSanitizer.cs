@@ -1,252 +1,578 @@
+using System.Globalization;
+using System.Text;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
-using DocumentFormat.OpenXml.Wordprocessing;
 
 namespace CAS.CoreTrack.Infrastructure.Documents;
 
 /// <summary>
-/// ISS-012 / open question (as), answered by Ralph 2026-12-15: strip at stamping. Removes from a policy copy the Word
-/// fields that fetch, include or run something when Word updates them, keeping the text they display.
-/// <para>A field is risky when the first word of its instruction, case-insensitive, is one of
-/// <see cref="RiskyWords"/>. A complex field (<c>w:fldChar</c> begin, <c>w:instrText</c>..., optional separate, result,
-/// end; nested fields allowed, across runs and paragraphs) loses everything from its begin to its separate (its
-/// instruction, nested fields in it and <c>w:fldData</c>) and its end; the result stays. With no separate it disappears.
-/// A risky <c>w:fldSimple</c> is replaced by its child content (without <c>w:fldData</c>). Runs left empty are dropped.
-/// Other fields (PAGE, DATE, TOC, HYPERLINK, MERGEFIELD, EMBED...) are untouched, also when a risky field inside them
-/// is stripped. A field whose name is built by a nested field (<c>{ { QUOTE "DDEAUTO" } ... }</c>) cannot be judged
-/// before Word updates it and is treated as risky.</para>
-/// <para>Malformed sequences never throw: an end or separate with no open field, and instruction text outside a field,
-/// are left as they are; a field never closed in its story loses only its own begin, instruction and separate when
-/// risky.</para>
-/// <para><c>w:updateFields</c> is removed from the settings part. Embedded objects and their parts are untouched.</para>
+/// ISS-012 / open question (as), answered by Ralph 2026-12-15: strip at stamping. An ALLOWLIST that fails closed: a Word
+/// field (complex or <c>w:fldSimple</c>) stays only when its instruction can be judged and its first word is one of
+/// <see cref="AllowedFields"/>; every other field (INCLUDEPICTURE, INCLUDETEXT, INCLUDE, LINK, DDE, DDEAUTO, IMPORT, RD,
+/// DATABASE, AUTOTEXT, ADDIN, PRIVATE, MACROBUTTON, EMBED, a formula, an unknown name...) is removed keeping the text it
+/// displays.
+/// <para>Parts: the main document, headers, footers, footnotes, endnotes and comments, and the same under the glossary
+/// document. Field markup is found by namespace and local name over every element, unknown ones included (the SDK reads
+/// <c>w:smartTag</c> and everything inside it as unknown elements; math runs can carry <c>w:fldChar</c> too). A field
+/// never crosses a story: the part, each text box, footnote, endnote, comment and glossary entry.</para>
+/// <para><b>The first word.</b> Leading white space and Unicode format characters (U+200B, U+00AD...) are skipped; the
+/// word is the letters up to white space, a backslash, a quote or the end; any other character makes it no name. The
+/// instruction is the field's own <c>w:instrText</c>/<c>w:delInstrText</c> plus any <c>w:t</c>/<c>w:delText</c> between
+/// its begin and separate (tabs and breaks read as spaces); nested fields' instructions and results are not part of it.
+/// Tracked changes give up to three readings: everything, without <c>w:del</c>/<c>w:moveFrom</c> content, and (unless
+/// the field's begin is itself inserted) without <c>w:ins</c>/<c>w:moveTo</c> content. Every reading must give an
+/// allowed word.</para>
+/// <para><b>Cannot be judged = stripped.</b> Between begin and separate, anything other than runs, run properties,
+/// <c>w:fldChar</c>, instruction text, plain text, tabs and breaks, tracked-change wrappers and content-free markers
+/// (bookmarks, proofing marks, comment and permission ranges, rendered page breaks): for example
+/// <c>mc:AlternateContent</c>, a smart tag, content control, custom XML, hyperlink, paragraph, drawing or math run. Also
+/// a nested field (complex or simple) that starts before the first word is complete; a begin, separate or end inside
+/// <c>mc:AlternateContent</c>, <c>w:del</c> or <c>w:moveFrom</c>; an unknown or missing <c>w:fldCharType</c>, a second
+/// separate or instruction text inside the field's result. A field never closed in its story loses its begin,
+/// instruction and separate only.</para>
+/// <para><b>Removal.</b> A stripped complex field loses everything from its begin to its separate (or end), its end and
+/// the stray markup it owns; its result stays. A stripped <c>w:fldSimple</c> is replaced by its children without
+/// <c>w:fldData</c>. Runs left empty are dropped. Instruction text outside any field is removed; an end or separate with
+/// no open field is left. <c>w:dirty</c> is removed from the fields that stay. The settings lose <c>w:updateFields</c>
+/// and <c>w:mailMerge</c> wherever they are. Embedded objects and their parts are untouched.</para>
+/// <para><b>Linear time.</b> One iterative walk (first child / next sibling, no list indexers); removals are marked as
+/// ranges of the walk order and applied once per parent (remove all children, append the survivors).</para>
 /// </summary>
 internal static class PolicyFieldSanitizer
 {
-	/// <summary>ISS-012: the field names that fetch, include or run something.</summary>
-	internal static readonly IReadOnlySet<string> RiskyWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+	private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+	private const string Mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+	/// <summary>ISS-012 controller ruling: the field names a policy copy may keep (MACROBUTTON is deliberately absent).</summary>
+	internal static readonly IReadOnlySet<string> AllowedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 	{
-		"INCLUDEPICTURE", "INCLUDETEXT", "INCLUDE", "LINK", "DDE", "DDEAUTO", "IMPORT",
+		"PAGE", "NUMPAGES", "SECTIONPAGES", "SECTION", "DATE", "TIME", "CREATEDATE", "SAVEDATE", "PRINTDATE",
+		"TOC", "TOA", "TC", "TA", "XE", "INDEX", "HYPERLINK", "REF", "PAGEREF", "NOTEREF", "SEQ", "STYLEREF",
+		"SYMBOL", "EQ", "FORMTEXT", "FORMCHECKBOX", "FORMDROPDOWN", "MERGEFIELD", "AUTHOR", "TITLE", "SUBJECT",
+		"KEYWORDS", "COMMENTS", "LASTSAVEDBY", "NUMWORDS", "NUMCHARS", "FILENAME", "DOCPROPERTY", "IF", "COMPARE",
+		"QUOTE", "LISTNUM", "ADVANCE", "BARCODE", "DISPLAYBARCODE", "GOTOBUTTON",
 	};
+
+	/// <summary>No field name is longer; a longer run of letters is no name.</summary>
+	private const int MaxNameLength = 32;
 
 	/// <summary>Strips every part with text and the settings; true when anything changed. Each changed part is saved.</summary>
 	public static bool Sanitize(WordprocessingDocument document)
 	{
 		if (document.MainDocumentPart is not { } main) return false;
 
+		// M3: the glossary (building blocks) is sanitised like the document.
+		var containers = new List<OpenXmlPart> { main };
+		if (main.GlossaryDocumentPart is { } glossary) containers.Add(glossary);
+
 		var changed = false;
-		foreach (var part in PartsWithText(main))
+		foreach (var part in TextParts(containers))
 		{
 			if (part.RootElement is not { } root || !Sanitize(root)) continue;
 			root.Save();
 			changed = true;
 		}
 
-		// ISS-012: updateFields makes Word update every field on open.
-		if (main.DocumentSettingsPart?.Settings is { } settings)
-		{
-			var update = settings.Elements<UpdateFieldsOnOpen>().ToList();
-			if (update.Count > 0)
-			{
-				foreach (var element in update) element.Remove();
-				settings.Save();
-				changed = true;
-			}
-		}
+		foreach (var settings in containers.SelectMany(c => c.GetPartsOfType<DocumentSettingsPart>()).ToList())
+			changed |= CleanSettings(settings);
 
 		return changed;
 	}
 
-	/// <summary>The body, headers, footers, footnotes, endnotes and comments.</summary>
-	private static IEnumerable<OpenXmlPart> PartsWithText(MainDocumentPart main)
+	private static IEnumerable<OpenXmlPart> TextParts(List<OpenXmlPart> containers)
 	{
-		yield return main;
-		foreach (var header in main.HeaderParts) yield return header;
-		foreach (var footer in main.FooterParts) yield return footer;
-		if (main.FootnotesPart is { } footnotes) yield return footnotes;
-		if (main.EndnotesPart is { } endnotes) yield return endnotes;
-		if (main.WordprocessingCommentsPart is { } comments) yield return comments;
-	}
-
-	/// <summary>Strips the fields under <paramref name="root"/>; true when anything changed.</summary>
-	internal static bool Sanitize(OpenXmlElement root)
-	{
-		var changed = false;
-		if (root.Descendants<FieldChar>().Any()) changed |= StripComplexFields(root);
-		if (root.Descendants<SimpleField>().Any()) changed |= StripSimpleFields(root);
-		return changed;
-	}
-
-	/// <summary>
-	/// The first word of an instruction: leading white space skipped, then the letters (field names are letters only, and
-	/// Word reads <c>INCLUDETEXT"x"</c> as INCLUDETEXT).
-	/// </summary>
-	internal static bool IsRisky(string? instruction)
-	{
-		if (string.IsNullOrEmpty(instruction)) return false;
-
-		var span = instruction.AsSpan().TrimStart();
-		var length = 0;
-		while (length < span.Length && char.IsLetter(span[length])) length++;
-		if (length == 0) return false;
-
-		return RiskyWords.Contains(span[..length].ToString());
-	}
-
-	// ---- simple fields ----
-
-	private static bool StripSimpleFields(OpenXmlElement root)
-	{
-		var changed = false;
-		// Document order; an inner w:fldSimple moved out of a stripped outer one is still attached when its turn comes.
-		foreach (var field in root.Descendants<SimpleField>().ToList())
+		var seen = new HashSet<OpenXmlPart>(ReferenceEqualityComparer.Instance);
+		foreach (var container in containers)
 		{
-			if (field.Parent is null || !IsRisky(field.Instruction?.Value)) continue;
-
-			foreach (var child in field.ChildElements.ToList())
-			{
-				child.Remove();
-				if (child is not FieldData) field.InsertBeforeSelf(child);
-			}
-
-			field.Remove();
-			changed = true;
+			List<OpenXmlPart> parts =
+			[
+				container,
+				.. container.GetPartsOfType<HeaderPart>(),
+				.. container.GetPartsOfType<FooterPart>(),
+				.. container.GetPartsOfType<FootnotesPart>(),
+				.. container.GetPartsOfType<EndnotesPart>(),
+				.. container.GetPartsOfType<WordprocessingCommentsPart>(),
+			];
+			foreach (var part in parts)
+				if (seen.Add(part)) yield return part;
 		}
-
-		return changed;
 	}
 
-	// ---- complex fields ----
-
-	private sealed class Frame(int begin)
+	/// <summary>I3/I5: <c>w:updateFields</c> (update every field on open) and <c>w:mailMerge</c> (a data query on open).</summary>
+	private static bool CleanSettings(DocumentSettingsPart part)
 	{
-		public int Begin { get; } = begin;
-		public int? Separate { get; set; }
-		public List<int> Instructions { get; } = [];
-		public System.Text.StringBuilder Instruction { get; } = new();
+		if (part.RootElement is not { } root) return false;
 
-		/// <summary>A nested field started before the instruction had a word: the name is built at update time.</summary>
-		public bool NameFromField { get; set; }
+		var doomed = root.Descendants().Where(e => e.NamespaceUri == W && e.LocalName is "updateFields" or "mailMerge").ToList();
+		if (doomed.Count == 0) return false;
 
-		public bool InInstruction => Separate is null;
-
-		public bool Risky => NameFromField || IsRisky(Instruction.ToString());
-	}
-
-	private static bool StripComplexFields(OpenXmlElement root)
-	{
-		var remove = new List<OpenXmlElement>();
-		foreach (var items in Stories(root))
-			Mark(items, remove);
-
-		if (remove.Count == 0) return false;
-
-		var runs = new HashSet<Run>(ReferenceEqualityComparer.Instance);
-		foreach (var item in remove)
-		{
-			if (item.Parent is Run run) runs.Add(run);
-			item.Remove();
-		}
-
-		// Runs the stripping emptied (nothing left but their properties) go; runs that were already empty stay.
-		foreach (var run in runs)
-			if (run.Parent is not null && run.ChildElements.All(c => c is RunProperties))
-				run.Remove();
-
+		// The settings hold a few dozen elements: removing them one by one is fine here.
+		foreach (var element in doomed) element.Remove();
+		root.Save();
 		return true;
 	}
 
-	/// <summary>Marks what a story's risky fields lose: begin to separate (or end) inclusive, and the end.</summary>
-	private static void Mark(List<OpenXmlElement> items, List<OpenXmlElement> remove)
-	{
-		var drop = new bool[items.Count];
-		var open = new Stack<Frame>();
-
-		for (var i = 0; i < items.Count; i++)
-		{
-			switch (items[i])
-			{
-				case FieldChar fieldChar when fieldChar.FieldCharType?.Value == FieldCharValues.Begin:
-					if (open.TryPeek(out var outer) && outer.InInstruction && string.IsNullOrWhiteSpace(outer.Instruction.ToString()))
-						outer.NameFromField = true;
-					open.Push(new Frame(i));
-					break;
-
-				case FieldChar fieldChar when fieldChar.FieldCharType?.Value == FieldCharValues.Separate:
-					// A separate with no open field, or a second one, is left as it is.
-					if (open.TryPeek(out var current) && current.InInstruction) current.Separate = i;
-					break;
-
-				case FieldChar fieldChar when fieldChar.FieldCharType?.Value == FieldCharValues.End:
-					// An end with no open field is left as it is.
-					if (!open.TryPop(out var closed)) break;
-					if (closed.Risky)
-					{
-						var last = closed.Separate ?? i;
-						for (var j = closed.Begin; j <= last; j++) drop[j] = true;
-						drop[i] = true;
-					}
-
-					break;
-
-				case FieldCode or DeletedFieldCode:
-					// Instruction text outside any field's instruction is left as it is.
-					if (open.TryPeek(out var owner) && owner.InInstruction)
-					{
-						owner.Instruction.Append(items[i].InnerText);
-						owner.Instructions.Add(i);
-					}
-
-					break;
-			}
-		}
-
-		// Never closed in this story: a risky one loses only its own begin, instruction and separate.
-		foreach (var unclosed in open)
-		{
-			if (!unclosed.Risky) continue;
-			drop[unclosed.Begin] = true;
-			foreach (var j in unclosed.Instructions) drop[j] = true;
-			if (unclosed.Separate is { } separate) drop[separate] = true;
-		}
-
-		for (var i = 0; i < items.Count; i++)
-			if (drop[i]) remove.Add(items[i]);
-	}
+	/// <summary>Strips the fields under <paramref name="root"/>; true when anything changed.</summary>
+	internal static bool Sanitize(OpenXmlElement root) => new Pass().Run(root);
 
 	/// <summary>
-	/// The run content (every child of a <c>w:r</c> but its properties) in document order, per story: the part itself,
-	/// and each text box, footnote, endnote and comment, since a field never crosses a story.
+	/// The first word of an instruction (see the class summary): the word, "" when the instruction has no name, or null
+	/// when a nested field starts before the word is complete.
 	/// </summary>
-	private static IEnumerable<List<OpenXmlElement>> Stories(OpenXmlElement root)
+	private static string? FirstWord(IEnumerable<Piece> pieces)
 	{
-		var stories = new Dictionary<OpenXmlElement, List<OpenXmlElement>>(ReferenceEqualityComparer.Instance);
-		var order = new List<List<OpenXmlElement>>();
-
-		// Iterative pre-order walk (the inspector bounds depth; no recursion either way).
-		var pending = new Stack<(OpenXmlElement Element, OpenXmlElement Story)>();
-		pending.Push((root, root));
-		while (pending.Count > 0)
+		var word = new StringBuilder();
+		foreach (var piece in pieces)
 		{
-			var (element, story) = pending.Pop();
-			if (element is TextBoxContent or Footnote or Endnote or Comment) story = element;
+			if (piece.Text is null) return null; // a nested field before the name was complete
 
-			if (element.Parent is Run && element is not RunProperties)
+			foreach (var c in piece.Text)
 			{
-				if (!stories.TryGetValue(story, out var items))
+				if (word.Length == 0)
 				{
-					items = [];
-					stories[story] = items;
-					order.Add(items);
+					// M2: white space and format characters (zero-width space, soft hyphen...) before the name.
+					if (char.IsWhiteSpace(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format) continue;
+					if (!char.IsLetter(c)) return string.Empty;
+					word.Append(c);
 				}
-
-				items.Add(element);
+				else if (char.IsLetter(c))
+				{
+					if (word.Length == MaxNameLength) return string.Empty;
+					word.Append(c);
+				}
+				else
+				{
+					return char.IsWhiteSpace(c) || c is '\\' or '"' ? word.ToString() : string.Empty;
+				}
 			}
-
-			var children = element.ChildElements;
-			for (var c = children.Count - 1; c >= 0; c--)
-				pending.Push((children[c], story));
 		}
 
-		return order;
+		return word.ToString();
+	}
+
+	private static bool Allowed(string? word) => word is not null && AllowedFields.Contains(word);
+
+	/// <summary>A w: attribute's text, null when absent (never the typed value: an unknown enum text must not throw, I4).</summary>
+	private static string? Attribute(OpenXmlElement element, string localName)
+	{
+		// Known elements: the raw text of the typed attribute (InnerText never parses the enum).
+		switch (element, localName)
+		{
+			case (DocumentFormat.OpenXml.Wordprocessing.FieldChar f, "fldCharType"): return f.FieldCharType?.InnerText;
+			case (DocumentFormat.OpenXml.Wordprocessing.FieldChar f, "dirty"): return f.Dirty?.InnerText;
+			case (DocumentFormat.OpenXml.Wordprocessing.SimpleField f, "instr"): return f.Instruction?.InnerText;
+			case (DocumentFormat.OpenXml.Wordprocessing.SimpleField f, "dirty"): return f.Dirty?.InnerText;
+		}
+
+		foreach (var attribute in element.GetAttributes())
+			if (attribute.LocalName == localName && attribute.NamespaceUri == W)
+				return attribute.Value;
+		return null;
+	}
+
+	/// <summary>A piece of an instruction; <see cref="Text"/> null marks a nested field.</summary>
+	private readonly record struct Piece(string? Text, bool Deleted, bool Inserted)
+	{
+		public static readonly Piece Nested = new(null, false, false);
+	}
+
+	private abstract class Frame;
+
+	private sealed class SimpleFrame : Frame;
+
+	private sealed class ComplexFrame(int begin, bool inserted) : Frame
+	{
+		public int Begin { get; } = begin;
+		public bool Inserted { get; } = inserted;
+		public int? Separate { get; set; }
+		public bool CannotJudge { get; set; }
+		public List<Piece> Pieces { get; } = [];
+
+		/// <summary>Instruction pieces and stray markup in the result: removed with the field.</summary>
+		public List<int> Owned { get; } = [];
+
+		public bool InInstruction => Separate is null;
+
+		/// <summary>I2: every reading (all, accepted, and rejected unless the field itself was inserted) is allowed.</summary>
+		public bool Keep =>
+			!CannotJudge
+			&& Allowed(FirstWord(Pieces))
+			&& Allowed(FirstWord(Pieces.Where(p => !p.Deleted)))
+			&& (Inserted || Allowed(FirstWord(Pieces.Where(p => !p.Inserted))));
+	}
+
+	/// <summary>One walk over a part's tree, then the marks applied.</summary>
+	private sealed class Pass
+	{
+		private readonly List<OpenXmlElement> _elements = [];
+		private readonly List<int> _parent = [];
+		private readonly List<int> _last = [];
+		private readonly List<(int From, int To)> _ranges = [];
+		private readonly List<int> _unwrap = [];
+		private readonly List<int> _markers = [];
+		private readonly Stack<List<Frame>> _stories = new();
+
+		private struct Node
+		{
+			public int Index;
+			public bool Deleted, Inserted, InAlternate, Skip, Story;
+			public SimpleFrame? Simple;
+		}
+
+		public bool Run(OpenXmlElement root)
+		{
+			Walk(root);
+			return (_ranges.Count > 0 || _unwrap.Count > 0 || _markers.Count > 0) && Apply();
+		}
+
+		private List<Frame> Current => _stories.Peek();
+
+		// ---- the walk ----
+
+		/// <summary>Pre-order, iterative (first child / next sibling): no recursion, no list indexers.</summary>
+		private void Walk(OpenXmlElement root)
+		{
+			_stories.Push([]);
+			var path = new List<Node>();
+			OpenXmlElement? element = root;
+			while (element is not null)
+			{
+				path.Add(Enter(element, path.Count > 0 ? path[^1] : default));
+				if (element.FirstChild is { } child)
+				{
+					element = child;
+					continue;
+				}
+
+				element = null;
+				while (path.Count > 0)
+				{
+					var done = path[^1];
+					path.RemoveAt(path.Count - 1);
+					Exit(done);
+					if (path.Count == 0) break;
+					if (_elements[done.Index].NextSibling() is { } next)
+					{
+						element = next;
+						break;
+					}
+				}
+			}
+
+			foreach (var frame in _stories.Pop()) Unclosed(frame);
+		}
+
+		private Node Enter(OpenXmlElement element, Node parent)
+		{
+			var index = _elements.Count;
+			_elements.Add(element);
+			_parent.Add(index == 0 ? -1 : parent.Index);
+			_last.Add(index);
+
+			var node = new Node
+			{
+				Index = index,
+				Deleted = parent.Deleted,
+				Inserted = parent.Inserted,
+				InAlternate = parent.InAlternate,
+				Skip = parent.Skip,
+			};
+			if (node.Skip) return node;
+
+			var top = Current.Count > 0 ? Current[^1] as ComplexFrame : null;
+			var instruction = top is { InInstruction: true };
+			var name = element.LocalName;
+
+			if (element.NamespaceUri != W)
+			{
+				// C1/M1: mc:AlternateContent, math runs, w14/wps content, unknown namespaces cannot carry a judged instruction.
+				if (instruction) top!.CannotJudge = true;
+				if (element.NamespaceUri == Mc && name == "AlternateContent") node.InAlternate = true;
+				return node;
+			}
+
+			switch (name)
+			{
+				case "fldChar":
+					node.Skip = true;
+					_markers.Add(index);
+					FieldChar(index, node, Attribute(element, "fldCharType"), top);
+					break;
+
+				case "instrText" or "delInstrText":
+					node.Skip = true;
+					if (instruction)
+					{
+						top!.Pieces.Add(new Piece(element.InnerText, node.Deleted || name == "delInstrText", node.Inserted));
+						top.Owned.Add(index);
+					}
+					else if (top is not null)
+					{
+						// Instruction text inside the result: the field cannot be judged.
+						top.CannotJudge = true;
+						top.Owned.Add(index);
+					}
+					else
+					{
+						// Instruction text with no field: never shown, removed.
+						_ranges.Add((index, index));
+					}
+
+					break;
+
+				case "t" or "delText":
+					// I1: text between begin and separate is read as part of the instruction.
+					if (instruction)
+					{
+						top!.Pieces.Add(new Piece(element.InnerText, node.Deleted || name == "delText", node.Inserted));
+						top.Owned.Add(index);
+					}
+
+					break;
+
+				case "tab" or "br" or "cr":
+					if (instruction) top!.Pieces.Add(new Piece(" ", node.Deleted, node.Inserted));
+					break;
+
+				case "fldSimple":
+					_markers.Add(index);
+					if (instruction) top!.Pieces.Add(Piece.Nested);
+					node.Simple = new SimpleFrame();
+					Current.Add(node.Simple);
+					if (!Allowed(FirstWord([new Piece(Attribute(element, "instr") ?? string.Empty, false, false)])))
+						_unwrap.Add(index);
+					break;
+
+				case "rPr":
+					node.Skip = true;
+					break;
+
+				case "del" or "moveFrom":
+					node.Deleted = true;
+					break;
+
+				case "ins" or "moveTo":
+					node.Inserted = true;
+					break;
+
+				case "r" or "proofErr" or "bookmarkStart" or "bookmarkEnd" or "commentRangeStart" or "commentRangeEnd"
+					or "permStart" or "permEnd" or "lastRenderedPageBreak":
+					break;
+
+				default:
+					// C2: smart tags, content controls, custom XML, hyperlinks, paragraphs, drawings...
+					if (instruction) top!.CannotJudge = true;
+					break;
+			}
+
+			// A new story starts after its own element was judged in the enclosing one.
+			if (name is "txbxContent" or "footnote" or "endnote" or "comment" or "docPart")
+			{
+				node.Story = true;
+				_stories.Push([]);
+			}
+
+			return node;
+		}
+
+		private void FieldChar(int index, Node node, string? type, ComplexFrame? top)
+		{
+			// C1/I2: a begin, separate or end in alternate content or deleted content cannot be judged.
+			var misplaced = node.InAlternate || node.Deleted;
+			switch (type)
+			{
+				case "begin":
+					if (top is { InInstruction: true }) top.Pieces.Add(Piece.Nested);
+					Current.Add(new ComplexFrame(index, node.Inserted) { CannotJudge = misplaced });
+					break;
+
+				case "separate" when top is not null:
+					if (top.InInstruction)
+					{
+						top.Separate = index;
+						top.CannotJudge |= misplaced;
+					}
+					else
+					{
+						top.CannotJudge = true;
+						top.Owned.Add(index);
+					}
+
+					break;
+
+				case "end" when top is not null:
+					Current.RemoveAt(Current.Count - 1);
+					top.CannotJudge |= misplaced;
+					if (!top.Keep)
+					{
+						_ranges.Add((top.Begin, top.Separate ?? index));
+						_ranges.Add((index, index));
+						foreach (var owned in top.Owned) _ranges.Add((owned, owned));
+					}
+
+					break;
+
+				case "separate" or "end":
+					// No open complex field: left as it is.
+					break;
+
+				default:
+					// I4: an unknown or missing type. Inside a field it cannot be judged; alone it is left.
+					if (top is not null)
+					{
+						top.CannotJudge = true;
+						top.Owned.Add(index);
+					}
+
+					break;
+			}
+		}
+
+		private void Exit(Node node)
+		{
+			_last[node.Index] = _elements.Count - 1;
+
+			if (node.Simple is { } simple)
+			{
+				// Complex fields opened inside the simple field's content and never closed there.
+				var frames = Current;
+				while (frames.Count > 0)
+				{
+					var frame = frames[^1];
+					frames.RemoveAt(frames.Count - 1);
+					if (ReferenceEquals(frame, simple)) break;
+					Unclosed(frame);
+				}
+			}
+
+			if (node.Story)
+				foreach (var frame in _stories.Pop())
+					Unclosed(frame);
+		}
+
+		/// <summary>Never closed: it loses its begin, instruction and separate (fail-closed, whatever its name).</summary>
+		private void Unclosed(Frame frame)
+		{
+			if (frame is not ComplexFrame complex) return;
+			_ranges.Add((complex.Begin, complex.Begin));
+			if (complex.Separate is { } separate) _ranges.Add((separate, separate));
+			foreach (var owned in complex.Owned) _ranges.Add((owned, owned));
+		}
+
+		// ---- applying the marks ----
+
+		private bool Apply()
+		{
+			var count = _elements.Count;
+
+			// Covered = inside some range; removable = the element's whole subtree is covered. A range ends with its last
+			// element's subtree (a begin's w:fldData, a separate's children).
+			var diff = new int[count + 1];
+			foreach (var (from, to) in _ranges)
+			{
+				diff[from]++;
+				diff[_last[to] + 1]--;
+			}
+
+			var covered = new int[count + 1];
+			var open = 0;
+			for (var i = 0; i < count; i++)
+			{
+				open += diff[i];
+				covered[i + 1] = covered[i] + (open > 0 ? 1 : 0);
+			}
+
+			bool Removable(int i) => i >= 0 && covered[_last[i] + 1] - covered[i] == _last[i] - i + 1;
+
+			var removed = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
+			var unwrapped = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
+			var parents = new List<OpenXmlElement>();
+			var touched = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
+
+			for (var i = 0; i < count; i++)
+			{
+				if (!Removable(i) || Removable(_parent[i])) continue;
+				removed.Add(_elements[i]);
+				if (touched.Add(_elements[_parent[i]])) parents.Add(_elements[_parent[i]]);
+			}
+
+			foreach (var i in _unwrap)
+				if (!Removable(i))
+					unwrapped.Add(_elements[i]);
+
+			foreach (var element in unwrapped)
+				if (element.Parent is { } parent && touched.Add(parent))
+					parents.Add(parent);
+
+			var changed = removed.Count > 0 || unwrapped.Count > 0;
+
+			// A parent inside an unwrapped field is rebuilt as part of that field's own parent.
+			var emptied = new List<OpenXmlElement>();
+			foreach (var parent in parents)
+			{
+				if (unwrapped.Contains(parent)) continue;
+				Rebuild(parent, removed, unwrapped);
+				if (parent.LocalName == "r" && OnlyProperties(parent)) emptied.Add(parent);
+			}
+
+			// Runs the stripping emptied go, once per parent again.
+			if (emptied.Count > 0)
+			{
+				var gone = new HashSet<OpenXmlElement>(emptied, ReferenceEqualityComparer.Instance);
+				var holders = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
+				foreach (var run in emptied)
+					if (run.Parent is { } holder && holders.Add(holder))
+						Rebuild(holder, gone, []);
+			}
+
+			// I5: the fields that stay are not marked for update.
+			foreach (var i in _markers)
+			{
+				var element = _elements[i];
+				if (Removable(i) || unwrapped.Contains(element) || Attribute(element, "dirty") is null) continue;
+				element.RemoveAttribute("dirty", W);
+				changed = true;
+			}
+
+			return changed;
+		}
+
+		/// <summary>The parent's children without the removed ones, unwrapped fields replaced by their content.</summary>
+		private static void Rebuild(OpenXmlElement parent, HashSet<OpenXmlElement> removed, HashSet<OpenXmlElement> unwrapped)
+		{
+			var survivors = new List<OpenXmlElement>();
+			for (var child = parent.FirstChild; child is not null; child = child.NextSibling())
+				Emit(child, survivors, removed, unwrapped);
+
+			parent.RemoveAllChildren();
+			foreach (var survivor in survivors)
+			{
+				// A child of an unwrapped field is still attached to it: detach that field's children first (once).
+				survivor.Parent?.RemoveAllChildren();
+				parent.AppendChild(survivor);
+			}
+		}
+
+		private static void Emit(OpenXmlElement element, List<OpenXmlElement> survivors, HashSet<OpenXmlElement> removed,
+			HashSet<OpenXmlElement> unwrapped)
+		{
+			if (removed.Contains(element)) return;
+			if (!unwrapped.Contains(element))
+			{
+				survivors.Add(element);
+				return;
+			}
+
+			for (var child = element.FirstChild; child is not null; child = child.NextSibling())
+				if (!(child.NamespaceUri == W && child.LocalName == "fldData"))
+					Emit(child, survivors, removed, unwrapped);
+		}
+
+		private static bool OnlyProperties(OpenXmlElement run)
+		{
+			for (var child = run.FirstChild; child is not null; child = child.NextSibling())
+				if (child.LocalName != "rPr") return false;
+			return true;
+		}
 	}
 }

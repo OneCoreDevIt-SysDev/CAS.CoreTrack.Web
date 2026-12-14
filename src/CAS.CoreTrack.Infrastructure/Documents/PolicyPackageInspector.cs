@@ -31,7 +31,8 @@ namespace CAS.CoreTrack.Infrastructure.Documents;
 /// percent-decoded, fragment dropped, compared ignoring case): the SDK throws InvalidOperationException on one, which
 /// was a 500 at preview instead of the 409 (R1).</item>
 /// </list>
-/// Field codes (INCLUDEPICTURE, INCLUDETEXT, DDE) are text inside the document and are NOT inspected (SECURITY-NOTES).
+/// Field codes are text inside the document and are not inspected here: every stamped copy and preview passes them
+/// through <see cref="PolicyFieldSanitizer"/> (ISS-012, an allowlist that fails closed).
 /// </summary>
 public sealed class PolicyPackageInspector : IPolicyDocumentInspector
 {

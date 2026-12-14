@@ -404,9 +404,11 @@ text; any other unique violation stays the generic 409 (`BR_POL_004_add_employee
 - A Department Lead's narrowing uses employees' CURRENT department: an acknowledger who moved out of the
   DL's department disappears from the DL's summary and copies; an Admin still sees them. "Whole document in
   my department" uses the stored DepartmentId of the assignment rows.
-- Risky field codes (INCLUDEPICTURE, INCLUDETEXT, INCLUDE, LINK, DDE, DDEAUTO, IMPORT) are stripped from every
-  preview and download, keeping their displayed text, and `w:updateFields` is removed; the stored file keeps them
-  (ISS-012, open question (as) answered 2026-12-15).
+- Field codes in every preview and download pass an allowlist that fails closed (`PolicyFieldSanitizer`): PAGE,
+  DATE, TOC, HYPERLINK, MERGEFIELD and the other listed fields stay; every other field (INCLUDETEXT, LINK, DDE,
+  DDEAUTO, MACROBUTTON, EMBED, unknown...) and any field that cannot be judged is removed keeping its displayed
+  text; `w:updateFields`, `w:mailMerge` and `w:dirty` go. The stored file keeps everything (ISS-012, open
+  question (as) answered 2026-12-15; the list is in `docs/SECURITY-NOTES.md`).
 - Preview and download open the stored file twice (inspect, then stamp); both opens are bounded by the 50
   MiB cap.
 - A re-signed signature saves the old row first so the unique index never sees two actives.
@@ -424,6 +426,6 @@ Lettered, in `docs/BUSINESS-RULES.md`:
 - (ap) Migrated acknowledgements may carry old user ids.
 - (aq) Default signer when roles are added later.
 - (ar) A Department Lead's reach on a document that covers several departments is narrowed (ruled).
-- (as) Field codes in the document text are not stripped.
+- (as) Answered 2026-12-15: field codes are stripped at stamping by an allowlist (ISS-012).
 - (au) Admins cannot pick themselves or OM peers in the publish pickers.
 - Related: (d) HR-only My Records; (at) is in `file-manager.md`.

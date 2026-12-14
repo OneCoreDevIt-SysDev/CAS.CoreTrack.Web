@@ -10,10 +10,11 @@ using WText = DocumentFormat.OpenXml.Wordprocessing.Text;
 namespace CAS.CoreTrack.Application.Tests.Documents;
 
 /// <summary>
-/// ISS-012 / open question (as), BR-POL-003: every stamped copy and preview drops the Word fields that fetch, include or
-/// run something (INCLUDEPICTURE, INCLUDETEXT, INCLUDE, LINK, DDE, DDEAUTO, IMPORT) and keeps the text they display,
-/// in the body, headers, footers, footnotes, endnotes and comments; <c>w:updateFields</c> leaves the settings. Every
-/// test goes through the real <see cref="OpenXmlPolicyDocumentStamper"/> and re-reads the output with the SDK.
+/// ISS-012 / open question (as), BR-POL-003: every stamped copy and preview keeps only the allowlisted, judgeable Word
+/// fields and removes the rest (INCLUDEPICTURE, INCLUDETEXT, INCLUDE, LINK, DDE, DDEAUTO, IMPORT, unknown names...)
+/// keeping the text they display, in the body, headers, footers, footnotes, endnotes and comments;
+/// <c>w:updateFields</c> leaves the settings. Every test goes through the real <see cref="OpenXmlPolicyDocumentStamper"/>
+/// and re-reads the output with the SDK. The review findings are in <see cref="PolicyFieldSanitizerReviewTests"/>.
 /// </summary>
 public sealed class PolicyFieldSanitizerTests
 {
@@ -253,6 +254,8 @@ public sealed class PolicyFieldSanitizerTests
 	[InlineData("\tDdeAuto c:\\\\x \"y\"")]
 	[InlineData("INCLUDETEXT\"c:\\\\x.docx\"")]
 	[InlineData("\u00a0link Excel.Sheet.12 \"c:\\\\x.xlsx\"")]
+	[InlineData("\u200B DDEAUTO c:\\\\x \"y\"")] // M2: format characters before the name
+	[InlineData("\u00AD\u200BDDEAUTO c:\\\\x \"y\"")]
 	public async Task BR_POL_003_instruction_word_is_matched_ignoring_case_and_leading_spaces(string code)
 	{
 		var input = Docx(P(Field(code, R("Shown"))), P(Simple(code, R("Simple"))));
@@ -312,14 +315,55 @@ public sealed class PolicyFieldSanitizerTests
 			P(Field(" TOC \\o \"1-3\" \\h ", R("Contents"))),
 			P(Field(" HYPERLINK \"https://intranet.test/policy\" ", R("Policy site"))),
 			P(Field(" MERGEFIELD FirstName ", R("«FirstName»"))),
-			P(Field(" EMBED Excel.Sheet.12 ", R("[sheet]"))),
-			P(Field(" LINKS ", R("not a link field"))),
-			P(Field(" ", R("empty instruction"))));
+			P(Field("\u200B REF _Ref1 \\h ", R("Section 2"))),
+			P(Begin(), Instr(" IF "), Field(" MERGEFIELD X ", R("1")), Instr(" = 1 \"a\" \"b\" "), Separate(), R("a"), End()),
+			P(Field(" QUOTE \"x\" ", R("x"))));
 		var before = BodyXml(input);
 
 		var output = await Stamp(input);
 
 		Assert.Equal(before, BodyXml(output));
+	}
+
+	[Theory]
+	[InlineData(" EMBED Excel.Sheet.12 ")]
+	[InlineData(" LINKS ")]
+	[InlineData(" ")]
+	[InlineData(" = 1 + 2 ")]
+	[InlineData(" RD \"c:\\\\x.docx\" ")]
+	[InlineData(" DATABASE \\d \"c:\\\\x.mdb\" ")]
+	[InlineData(" AUTOTEXT Signature ")]
+	[InlineData(" AUTOTEXTLIST \"x\" ")]
+	[InlineData(" ADDIN x ")]
+	[InlineData(" PRIVATE x ")]
+	[InlineData(" MACROBUTTON Run Click ")]
+	[InlineData(" NOSUCHFIELD ")]
+	[InlineData(" PAGE1 ")]
+	[InlineData(" \"PAGE\" ")]
+	[InlineData(" PA\u200BGE ")]
+	public async Task BR_POL_003_a_field_not_on_the_allowlist_is_stripped_keeping_its_result(string code)
+	{
+		var input = Docx(P(Field(code, R("Shown"))), P(Simple(code, R("Simple"))));
+
+		var output = await Stamp(input);
+
+		Assert.Equal("Shown|Simple", BodyText(output));
+		using var document = Open(output);
+		NoFieldMarkup(document.MainDocumentPart!.Document!.Body!);
+	}
+
+	[Fact]
+	public async Task BR_POL_003_every_allowlisted_name_is_kept()
+	{
+		foreach (var name in PolicyFieldSanitizer.AllowedFields)
+		{
+			var input = Docx(P(Field($" {name.ToLowerInvariant()} x ", R("Shown"))), P(Simple($" {name} ", R("Simple"))));
+			var output = await Stamp(input);
+			Assert.Equal(BodyXml(input), BodyXml(output));
+		}
+
+		Assert.DoesNotContain("MACROBUTTON", PolicyFieldSanitizer.AllowedFields);
+		Assert.Equal(45, PolicyFieldSanitizer.AllowedFields.Count);
 	}
 
 	[Fact]
@@ -508,12 +552,12 @@ public sealed class PolicyFieldSanitizerTests
 		var body = document.MainDocumentPart!.Document!.Body!;
 		Assert.StartsWith("a", Visible(body));
 		Assert.EndsWith("b", Visible(body));
-		// A risky instruction that belongs to a begin never survives; a stray instruction with no field is left.
-		if (kind is "unclosed-risky" or "double-separate" or "risky-with-unclosed-nested")
-		{
-			Assert.DoesNotContain(body.Descendants<FieldCode>(), c => c.Text.Contains("DDEAUTO") || c.Text.Contains("INCLUDETEXT"));
-			Assert.Empty(body.Descendants<FieldData>());
-		}
+		// Fail-closed: no risky instruction survives, an unclosed field loses its instruction (even PAGE), and stray
+		// instruction text with no field goes too; a stray end or separate with no open field is left.
+		Assert.DoesNotContain(body.Descendants<FieldCode>(), c => c.Text.Contains("DDEAUTO") || c.Text.Contains("INCLUDETEXT"));
+		Assert.Empty(body.Descendants<FieldData>());
+		if (kind is "unclosed-safe" or "instr-outside-field") Assert.Empty(body.Descendants<FieldCode>());
+		if (kind is "end-without-begin" or "separate-without-begin") Assert.NotEmpty(body.Descendants<FieldChar>());
 	}
 
 	// ---- with stamping, and the normal fixtures ----

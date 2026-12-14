@@ -23,7 +23,8 @@ namespace CAS.CoreTrack.Infrastructure.Documents;
 /// kept), a line break and the caption.</para>
 /// <para>Only parts of the kind the input already had are touched; the only thing added is one image part per
 /// signature and part. Macros and external relationships are neither created nor executed. Before stamping,
-/// <see cref="PolicyFieldSanitizer"/> removes the risky Word fields (ISS-012), keeping their displayed text.</para>
+/// <see cref="PolicyFieldSanitizer"/> removes every Word field not on its allowlist or not judgeable (ISS-012), keeping
+/// the displayed text.</para>
 /// <para>A signature that is not a PNG/JPEG data URL, is over the sibling modules' cap
 /// (<see cref="SignatureRules.MaxLength"/> characters, <see cref="SignatureRules.MaxWidth"/> x
 /// <see cref="SignatureRules.MaxHeight"/> px) or cannot be read leaves its slot blank, never an error.</para>
@@ -53,8 +54,8 @@ public sealed class OpenXmlPolicyDocumentStamper : IPolicyDocumentStamper
 			using var document = WordprocessingDocument.Open(buffer, isEditable: true, Settings);
 			var main = document.MainDocumentPart;
 
-			// ISS-012 / open question (as): fields that fetch, include or run something go before stamping; their
-			// displayed result stays, and w:updateFields leaves the settings.
+			// ISS-012 / open question (as): only allowlisted, judgeable fields stay (their displayed result always
+			// stays); w:updateFields and w:mailMerge leave the settings. Before stamping.
 			PolicyFieldSanitizer.Sanitize(document);
 
 			if (main is not null)
