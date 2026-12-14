@@ -152,6 +152,11 @@ public static class PolicyPackages
 
 	public static byte[] Utf8(string text) => Encoding.UTF8.GetBytes(text);
 
+	/// <summary>ISS-012: every XML entry of <paramref name="package"/> as one string (for "is this text anywhere" checks).</summary>
+	public static string TextOf(byte[] package) =>
+		string.Concat(ReadEntries(package).Where(e => e.Key.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+			|| e.Key.EndsWith(".rels", StringComparison.OrdinalIgnoreCase)).Select(e => Encoding.UTF8.GetString(e.Value)));
+
 	public static string Relationship(string type, string target, bool external = false) =>
 		$"<Relationship Id=\"rX{type}\" Type=\"{RelationshipNs}{type}\" Target=\"{target}\""
 		+ (external ? " TargetMode=\"External\"" : string.Empty) + "/>";

@@ -466,10 +466,15 @@ with their conditions or owned by a later plan.
   Central Directory record (zip64 too) and walks the central directory headers in the raw bytes before
   `ZipArchive` builds any entries. More than 1,000, or no EOCD, is refused; the check on the opened
   archive stays as a second line.
-- **Field codes are not stripped (open question (as)).** INCLUDEPICTURE, INCLUDETEXT and DDE/DDEAUTO inside
-  the document text are neither stripped nor inspected; Word may prompt or fetch when an employee opens a
-  downloaded copy. The inspector does not check image or media parts' content, only sizes and
-  relationships.
+- **ISS-012 (fixed, open question (as) answered: strip at stamping): field codes.** Every stamped copy and
+  preview drops the Word fields whose instruction starts (any case, after white space) with INCLUDEPICTURE,
+  INCLUDETEXT, INCLUDE, LINK, DDE, DDEAUTO or IMPORT, and a field whose name is built by a nested field, in
+  the body, headers, footers, footnotes, endnotes and comments (`PolicyFieldSanitizer`, before stamping). The
+  text the field displays stays; a field with no result disappears; its `w:fldData` goes. Other fields (PAGE,
+  DATE, TOC, HYPERLINK, MERGEFIELD, EMBED...) stay. `w:updateFields` is removed from the settings. The stored
+  file is not changed (the upload keeps the original). Embedded plain `.xlsx` packages stay; macro-enabled and
+  OLE embeds are already refused by the inspector. The inspector does not check image or media parts'
+  content, only sizes and relationships.
 - **M2 (fixed, open question (ar)): Department Lead narrowing.** A caller without all-documents reach sees,
   downloads and copy-signs only employees in their `ScopePolicies.Policy` reach on a multi-department
   document; delete and management signatures need every assignment row in their department (409). It

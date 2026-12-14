@@ -22,7 +22,8 @@ namespace CAS.CoreTrack.Infrastructure.Documents;
 /// the formatting of the run the token started in. The replacement is an inline picture in a 150 x 50 px box (aspect
 /// kept), a line break and the caption.</para>
 /// <para>Only parts of the kind the input already had are touched; the only thing added is one image part per
-/// signature and part. Macros and external relationships are neither created nor executed.</para>
+/// signature and part. Macros and external relationships are neither created nor executed. Before stamping,
+/// <see cref="PolicyFieldSanitizer"/> removes the risky Word fields (ISS-012), keeping their displayed text.</para>
 /// <para>A signature that is not a PNG/JPEG data URL, is over the sibling modules' cap
 /// (<see cref="SignatureRules.MaxLength"/> characters, <see cref="SignatureRules.MaxWidth"/> x
 /// <see cref="SignatureRules.MaxHeight"/> px) or cannot be read leaves its slot blank, never an error.</para>
@@ -51,6 +52,11 @@ public sealed class OpenXmlPolicyDocumentStamper : IPolicyDocumentStamper
 			// IPolicyDocumentInspector first; this is the SDK's own bound on top of it.
 			using var document = WordprocessingDocument.Open(buffer, isEditable: true, Settings);
 			var main = document.MainDocumentPart;
+
+			// ISS-012 / open question (as): fields that fetch, include or run something go before stamping; their
+			// displayed result stays, and w:updateFields leaves the settings.
+			PolicyFieldSanitizer.Sanitize(document);
+
 			if (main is not null)
 			{
 				var context = new StampContext(model, NextDrawingId(main));

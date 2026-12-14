@@ -404,8 +404,9 @@ text; any other unique violation stays the generic 409 (`BR_POL_004_add_employee
 - A Department Lead's narrowing uses employees' CURRENT department: an acknowledger who moved out of the
   DL's department disappears from the DL's summary and copies; an Admin still sees them. "Whole document in
   my department" uses the stored DepartmentId of the assignment rows.
-- Field codes (INCLUDEPICTURE, INCLUDETEXT, DDE) inside the document text are not stripped from downloads
-  (open question (as)).
+- Risky field codes (INCLUDEPICTURE, INCLUDETEXT, INCLUDE, LINK, DDE, DDEAUTO, IMPORT) are stripped from every
+  preview and download, keeping their displayed text, and `w:updateFields` is removed; the stored file keeps them
+  (ISS-012, open question (as) answered 2026-12-15).
 - Preview and download open the stored file twice (inspect, then stamp); both opens are bounded by the 50
   MiB cap.
 - A re-signed signature saves the old row first so the unique index never sees two actives.

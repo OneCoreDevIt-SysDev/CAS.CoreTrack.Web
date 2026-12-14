@@ -112,6 +112,34 @@ public sealed class PolicyFinalFixWaveTests : PolicyTestBase
 		Assert.Equal(0, Pol.Count("Documents"));
 	}
 
+	[Fact]
+	public async Task BR_POL_003_ISS_012_preview_and_download_of_a_stored_DDEAUTO_document_return_a_copy_without_it()
+	{
+		// The upload check does not look inside the text, so the file is stored as uploaded; every copy is stripped.
+		const string dde = "<w:p><w:r><w:t xml:space=\"preserve\">Read this: </w:t></w:r>"
+			+ "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>"
+			+ "<w:r><w:instrText xml:space=\"preserve\"> DDEAUTO c:\\\\windows\\\\system32\\\\cmd.exe \"/k calc\" </w:instrText></w:r>"
+			+ "<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>Shown text</w:t></w:r>"
+			+ "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>";
+		Pol.Stamper.Real = new CAS.CoreTrack.Infrastructure.Documents.OpenXmlPolicyDocumentStamper();
+		var id = (await CreateAsync(AdminId, ToDepartments(Department19),
+			Docx(bytes: PolicyPackages.Minimal(body: dde + PolicyPackages.Body)))).Data!.Id;
+		Assert.Contains("DDEAUTO", PolicyPackages.TextOf(File.ReadAllBytes(Assert.Single(Pol.StoredFiles()))));
+		await AcknowledgeAsync(Agent10, id);
+
+		var preview = await Files(Agent10, s => s.PreviewAsync(id));
+		var download = await Files(AdminId, s => s.DownloadAsync(id, Agent10));
+
+		foreach (var copy in new[] { preview.Content, download.Content })
+		{
+			var xml = PolicyPackages.TextOf(copy);
+			Assert.DoesNotContain("DDEAUTO", xml, StringComparison.OrdinalIgnoreCase);
+			Assert.DoesNotContain("cmd.exe", xml, StringComparison.OrdinalIgnoreCase);
+			Assert.Contains("Shown text", xml);
+			Assert.DoesNotContain("{EmployeeSignature}", xml);
+		}
+	}
+
 	// ---- item 2: acknowledge needs a readable file -----------------------------------------------
 
 	[Fact]
