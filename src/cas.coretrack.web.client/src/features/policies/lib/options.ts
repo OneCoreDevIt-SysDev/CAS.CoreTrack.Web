@@ -57,3 +57,36 @@ export function keepOffered(selected: readonly number[], options: readonly DropD
 export function pickerSubject(label: string): string {
   return label.replace(/\s*\(optional\)$/i, "").replace(/^Select\s+/i, "the ").toLowerCase();
 }
+
+/**
+ * The names of the chosen employees, learned from the list on screen when they were picked (ISS-010: the
+ * selection spans roster teams, so a chip or a skipped line can name someone whose team's list is no longer shown).
+ * Returns the same map when nothing new is learned.
+ *
+ * @example
+ * rememberNames(new Map(), [2001], [{ id: 2001, name: "Juan Dela Cruz" }]) // → Map { 2001 → "Juan Dela Cruz" }
+ * const known = new Map([[2001, "Juan"]]); rememberNames(known, [2001], []) === known // → true
+ */
+export function rememberNames(
+  known: ReadonlyMap<number, string>,
+  chosen: readonly number[],
+  options: readonly DropDownDto[],
+): ReadonlyMap<number, string> {
+  const learned = options.filter((option) => chosen.includes(option.id) && known.get(option.id) !== option.name);
+  if (learned.length === 0) return known;
+  const next = new Map(known);
+  for (const option of learned) next.set(option.id, option.name);
+  return next;
+}
+
+/**
+ * The selection as removable chips, once per id, in the selection's order; an unknown name reads "Employee #id" (as
+ * the Add Employee skipped list does).
+ *
+ * @example
+ * selectedChips([2002, 2001, 2002], new Map([[2001, "Juan Dela Cruz"]]))
+ * // → [{ id: 2002, name: "Employee #2002" }, { id: 2001, name: "Juan Dela Cruz" }]
+ */
+export function selectedChips(chosen: readonly number[], names: ReadonlyMap<number, string>): DropDownDto[] {
+  return [...new Set(chosen)].map((id) => ({ id, name: names.get(id) ?? `Employee #${id}` }));
+}

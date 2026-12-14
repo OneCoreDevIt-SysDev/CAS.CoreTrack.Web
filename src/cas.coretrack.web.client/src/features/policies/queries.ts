@@ -66,7 +66,7 @@ export function usePolicyDepartments(enabled: boolean): UseQueryResult<DropDownD
 }
 
 /**
- * One picker list per department (or per business unit), merged by id; `isLoading` while any is loading, `isError`
+ * One picker list per department, merged by id; `isLoading` while any is loading, `isError`
  * when any failed, and `retry` refetches the failed ones (a failed load shows an error with Retry, never an empty list).
  */
 function mergeLists(queries: readonly Pick<UseQueryResult<DropDownDto[]>, "data" | "isLoading" | "isError" | "refetch">[]) {
@@ -85,7 +85,10 @@ function mergeLists(queries: readonly Pick<UseQueryResult<DropDownDto[]>, "data"
   return { options, isLoading: queries.some((q) => q.isLoading), isError: queries.some((q) => q.isError), retry };
 }
 
-/** Business units of every chosen department, each tagged with its department (the employee picker needs it). */
+/**
+ * Roster teams (ISS-010) of every chosen department, merged and each tagged with its department: the Business Unit
+ * level ticks across several departments; the employee picker asks for one department's.
+ */
 export function usePolicyBusinessUnits(departmentIds: readonly number[]) {
   const queries = useQueries({
     queries: departmentIds.map((departmentId) => ({
@@ -99,20 +102,15 @@ export function usePolicyBusinessUnits(departmentIds: readonly number[]) {
 }
 
 /**
- * Employees of the chosen business units when any is chosen, else of the chosen departments (the server's picker
- * takes one department and an optional business unit per call).
+ * The members of one roster team (ISS-010): the server needs both ids, so nothing loads until a Business Unit is
+ * chosen. A failed load is `isError` (the picker shows Retry, never an empty list).
  */
-export function usePolicyEmployees(departmentIds: readonly number[], units: readonly { departmentId: number; businessUnitId: number }[]) {
-  const calls = units.length > 0
-    ? units.map((u) => ({ departmentId: u.departmentId, businessUnitId: u.businessUnitId as number | undefined }))
-    : departmentIds.map((departmentId) => ({ departmentId, businessUnitId: undefined as number | undefined }));
-  const queries = useQueries({
-    queries: calls.map((call) => ({
-      queryKey: [...keys.all, "dropdowns", "employees", call.departmentId, call.businessUnitId ?? null],
-      queryFn: () => policiesApi.getEmployees(call.departmentId, call.businessUnitId),
-    })),
+export function usePolicyEmployees(departmentId: number | null, businessUnitId: number | null): UseQueryResult<DropDownDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "dropdowns", "employees", departmentId, businessUnitId],
+    queryFn: () => policiesApi.getEmployees(departmentId as number, businessUnitId as number),
+    enabled: (departmentId ?? 0) > 0 && (businessUnitId ?? 0) > 0,
   });
-  return mergeLists(queries);
 }
 
 /** Publish (multipart); refetches every policies key on success. */

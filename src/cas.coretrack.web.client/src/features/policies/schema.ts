@@ -35,8 +35,12 @@ export const uploadPolicySchema = yup.object({
     .required(POLICY_MESSAGES.documentNameRequired)
     .max(MAX_DOCUMENT_NAME, POLICY_MESSAGES.documentNameTooLong),
   assignmentLevel: yup.mixed<AssignmentLevel>().oneOf(["department", "business_unit", "employee"]).required(),
-  // Every level starts from departments: they are the level itself, or the filter the next picker loads from.
-  departmentIds: ids.min(1, POLICY_MESSAGES.departmentsRequired),
+  // Department Only and Business Unit start from ticked departments (the level itself, or what its teams load
+  // from). Specific Employees picks from the Team Roster picker, whose department is a browse filter (ISS-010).
+  departmentIds: ids.when("assignmentLevel", {
+    is: (value: AssignmentLevel) => value !== "employee",
+    then: (schema) => schema.min(1, POLICY_MESSAGES.departmentsRequired),
+  }),
   businessUnitIds: ids.when("assignmentLevel", {
     is: "business_unit",
     then: (schema) => schema.min(1, POLICY_MESSAGES.businessUnitsRequired),
@@ -67,8 +71,8 @@ export const uploadPolicyDefaults: UploadPolicyValues = {
  *
  * @example
  * toCreateInput({ ...uploadPolicyDefaults, documentName: " Code ", assignmentLevel: "business_unit",
- *   departmentIds: [19], businessUnitIds: [191], file })
- * // → { documentName: "Code", businessUnitIds: [191], managementRoleIds: [], file }
+ *   departmentIds: [19], businessUnitIds: [501], file })
+ * // → { documentName: "Code", businessUnitIds: [501], managementRoleIds: [], file }
  */
 export function toCreateInput(values: UploadPolicyValues): CreatePolicyInput {
   const level = values.assignmentLevel;

@@ -3,17 +3,19 @@ import { useWatch } from "react-hook-form";
 import { cn } from "@shared/lib/cn";
 import { PILL_CLASS, SELECTED_CLASS } from "@shared/coretrack/lib/pill";
 import { PickList } from "@features/policies/components/PickList";
+import { RosterEmployeePicker } from "@features/policies/components/RosterEmployeePicker";
 import type { UploadPolicyForm } from "@features/policies/hooks/useUploadPolicyForm";
 import { ASSIGNMENT_LEVELS } from "@features/policies/schema";
 
 /**
- * Assignment Level (Department Only / Business Unit / Specific Employees) and its cascading pickers (old
- * PolicyTable.jsx upload dialog): departments always; business units for the two narrower levels; employees for
- * Specific Employees, from the chosen business units when any, else from the chosen departments.
+ * Assignment Level (Department Only / Business Unit / Specific Employees) and its pickers (old PolicyTable.jsx
+ * upload dialog): ticked departments for Department Only; ticked departments, then their roster teams, for Business
+ * Unit; the Team Roster picker for Specific Employees (ISS-010: Department → Business Unit → employees, ticks kept
+ * across teams).
  */
 export function AssignmentFields({ upload }: { upload: UploadPolicyForm }) {
   const name = useId();
-  const { form, level, departments, businessUnits, employees, changeLevel, setIds, isSubmitting } = upload;
+  const { form, level, departments, businessUnits, picker, changeLevel, setIds, setEmployees, isSubmitting } = upload;
   const [departmentIds, businessUnitIds, employeeIds] = useWatch({ control: form.control, name: ["departmentIds", "businessUnitIds", "employeeIds"] });
   const errors = form.formState.errors;
 
@@ -39,20 +41,22 @@ export function AssignmentFields({ upload }: { upload: UploadPolicyForm }) {
         {errors.assignmentLevel ? <p id={`${name}-error`} className="text-sm text-destructive">{errors.assignmentLevel.message}</p> : null}
       </fieldset>
 
-      <PickList
-        label="Select Departments"
-        options={departments.data ?? []}
-        isLoading={departments.isLoading}
-        loadFailed={departments.isError}
-        onRetry={() => void departments.refetch()}
-        value={departmentIds}
-        onChange={(next) => setIds("departmentIds", next)}
-        disabled={isSubmitting}
-        error={errors.departmentIds?.message}
-      />
-      {level !== "department" ? (
+      {level !== "employee" ? (
         <PickList
-          label={level === "employee" ? "Select Business Units (optional)" : "Select Business Units"}
+          label="Select Departments"
+          options={departments.data ?? []}
+          isLoading={departments.isLoading}
+          loadFailed={departments.isError}
+          onRetry={() => void departments.refetch()}
+          value={departmentIds}
+          onChange={(next) => setIds("departmentIds", next)}
+          disabled={isSubmitting}
+          error={errors.departmentIds?.message}
+        />
+      ) : null}
+      {level === "business_unit" ? (
+        <PickList
+          label="Select Business Units"
           options={businessUnits.options}
           isLoading={businessUnits.isLoading}
           loadFailed={businessUnits.isError}
@@ -65,17 +69,8 @@ export function AssignmentFields({ upload }: { upload: UploadPolicyForm }) {
         />
       ) : null}
       {level === "employee" ? (
-        <PickList
-          label="Select Employee Names"
-          options={employees.options}
-          isLoading={employees.isLoading}
-          loadFailed={employees.isError}
-          onRetry={employees.retry}
-          value={employeeIds}
-          onChange={(next) => setIds("employeeIds", next)}
-          disabled={isSubmitting}
-          error={errors.employeeIds?.message}
-          emptyMessage="Select a department first."
+        <RosterEmployeePicker
+          picker={picker} value={employeeIds} onChange={setEmployees} disabled={isSubmitting} error={errors.employeeIds?.message}
         />
       ) : null}
       <p className="text-xs text-muted-foreground">

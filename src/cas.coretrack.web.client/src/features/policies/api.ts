@@ -73,11 +73,20 @@ export const policiesApi = {
   download: (id: number, employeeId?: number) =>
     requestBlob({ url: `${base}/${id}/download`, method: "GET", params: employeeId ? { employeeId } : undefined }),
 
+  /** GET /dropdowns/departments: the Team Roster departments in the caller's reach (ISS-010, ADR 0011 decision 1). */
   getDepartments: () => request<DropDownDto[]>({ url: `${base}/dropdowns/departments`, method: "GET" }),
 
+  /**
+   * GET /dropdowns/business-units?departmentId=: the active roster teams of that department in reach (ADR 0011
+   * decision 2). These ids are roster team ids, and they are what the Business Unit level sends on create.
+   */
   getBusinessUnits: (departmentId: number) =>
     request<DropDownDto[]>({ url: `${base}/dropdowns/business-units`, method: "GET", params: { departmentId } }),
 
-  getEmployees: (departmentId: number, businessUnitId?: number) =>
+  /**
+   * GET /dropdowns/employees?departmentId=&businessUnitId=: BOTH required (400 without `businessUnitId`); the
+   * members of that roster team in reach, never the caller (ADR 0011 decision 3).
+   */
+  getEmployees: (departmentId: number, businessUnitId: number) =>
     request<DropDownDto[]>({ url: `${base}/dropdowns/employees`, method: "GET", params: { departmentId, businessUnitId } }),
 };
