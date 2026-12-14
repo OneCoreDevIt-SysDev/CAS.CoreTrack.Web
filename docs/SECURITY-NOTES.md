@@ -455,6 +455,17 @@ with their conditions or owned by a later plan.
   no attached template, alternative-format chunk, OLE, ActiveX or VBA parts. A refusal is 400 at upload
   and 409 at preview and download. The stamper's `MaxCharactersInPart` is 50,000,000 and its SDK failures
   are 409, never 500 (L1).
+- **CT-06 R1 (fixed): dangling internal relationship.** The inspector refuses an internal relationship (other than a hyperlink, which the SDK never loads as a part)
+  whose target is not an entry, resolved per OPC (from the source part's folder, `/` from the package
+  root, `..` normalised, percent-decoded, fragment dropped, case-insensitive). The SDK threw
+  `InvalidOperationException` on one: a 500 at preview, now 400 at upload and 409 at preview/download.
+- **CT-06 R2 (fixed): duplicate part names.** Two entries whose names are equal ignoring case (with `\`
+  read as `/`), such as a second `[content_types].xml`, are refused; before, the stamper returned an
+  unstamped copy.
+- **CT-06 R3 (fixed): entry count before enumeration.** The inspector reads the count from the End Of
+  Central Directory record (zip64 too) and walks the central directory headers in the raw bytes before
+  `ZipArchive` builds any entries. More than 1,000, or no EOCD, is refused; the check on the opened
+  archive stays as a second line.
 - **Field codes are not stripped (open question (as)).** INCLUDEPICTURE, INCLUDETEXT and DDE/DDEAUTO inside
   the document text are neither stripped nor inspected; Word may prompt or fetch when an employee opens a
   downloaded copy. The inspector does not check image or media parts' content, only sizes and

@@ -82,6 +82,36 @@ public sealed class PolicyFinalFixWaveTests : PolicyTestBase
 		Assert.NotEqual(PolicyMessages.FileNotAvailable, PolicyMessages.CannotDisplay);
 	}
 
+	[Fact]
+	public async Task CT06_R1_a_stored_package_with_a_dangling_relationship_is_409_on_preview_and_download_and_is_never_stamped()
+	{
+		var id = await CreateIdAsync(ToDepartments(Department19));
+		await AcknowledgeAsync(Agent10, id);
+		// The OpenXML SDK throws InvalidOperationException on this package (a 500), so it must never reach the stamper.
+		File.WriteAllBytes(Assert.Single(Pol.StoredFiles()),
+			PolicyPackages.Minimal(documentRelationships: PolicyPackages.Relationship("image", "media/missing.png")));
+		var stamped = Pol.Stamper.Models.Count;
+
+		var preview = await Assert.ThrowsAsync<ConflictException>(() => Files(Agent10, s => s.PreviewAsync(id)));
+		Assert.Equal(PolicyMessages.CannotDisplay, preview.Message);
+		var download = await Assert.ThrowsAsync<ConflictException>(() => Files(AdminId, s => s.DownloadAsync(id, Agent10)));
+		Assert.Equal(PolicyMessages.CannotDisplay, download.Message);
+		Assert.Equal(stamped, Pol.Stamper.Models.Count);
+	}
+
+	[Fact]
+	public async Task CT06_R2_an_upload_with_a_duplicate_part_name_is_400_on_File_and_leaves_nothing()
+	{
+		var bytes = PolicyPackages.Append(PolicyPackages.Minimal(), "[content_types].xml", PolicyPackages.Utf8("<Types/>"));
+
+		var refused = await Assert.ThrowsAsync<ValidationException>(() =>
+			CreateAsync(AdminId, ToDepartments(Department19), Docx(bytes: bytes)));
+
+		Assert.Equal([PolicyMessages.FileUnusable], Errors(refused)["File"]);
+		Assert.Empty(Pol.StoredFiles());
+		Assert.Equal(0, Pol.Count("Documents"));
+	}
+
 	// ---- item 2: acknowledge needs a readable file -----------------------------------------------
 
 	[Fact]
