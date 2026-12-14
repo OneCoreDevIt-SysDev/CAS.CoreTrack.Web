@@ -151,7 +151,7 @@ public sealed class PolicyFinalFixWaveTests : PolicyTestBase
 	public async Task BR_ACC_007_policy_awaiting_excludes_documents_whose_file_is_unavailable()
 	{
 		var readable = await CreateIdAsync(ToDepartments(Department19));
-		var migrated = await CreateIdAsync(ToBusinessUnits(AlphaTeam));
+		var migrated = await CreateIdAsync(ToBusinessUnits(RosterAlpha));
 		Assert.Equal(2, await AwaitingAsync(Agent10));
 
 		Unavailable(migrated);

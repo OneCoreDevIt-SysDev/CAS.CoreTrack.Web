@@ -57,6 +57,20 @@ public sealed class RosterPickerService(
 		return ApiResponses.Ok(Sorted(rows.Select(r => new DropDownDto(r.EmployeeId, r.EmployeeName))));
 	}
 
+	public async Task<IReadOnlySet<int>> OfferedBusinessUnitIdsAsync(ScopePolicy policy, IReadOnlyCollection<int> businessUnitIds,
+		CancellationToken ct = default)
+	{
+		var ids = businessUnitIds.Distinct().ToList();
+		if (ids.Count == 0) return new HashSet<int>();
+
+		// The union of GetBusinessUnitsAsync over every department: a team with no department is offered under none.
+		return (await executor.ToListAsync(
+			(await ReachableAsync(policy, ct))
+				.Where(r => r.TeamDepartmentId != null && ids.Contains(r.TeamId))
+				.Select(r => r.TeamId)
+				.Distinct(), ct)).ToHashSet();
+	}
+
 	/// <summary>
 	/// Active roster rows on active roster teams, for employees active in HRIS, that the caller's scope reaches
 	/// (ADR 0006), without the caller (BR-ACC-004). The department overload works for every policy.
@@ -86,7 +100,7 @@ public sealed class RosterPickerService(
 		return await scope.ApplyAsync(rows, policy, r => r.EmployeeId, r => r.EmployeeDepartmentId, ct);
 	}
 
-	/// <summary>By name, ignoring case, then by id (as <c>ScorecardDropdownService</c>).</summary>
+	/// <summary>By name, ignoring case like the old pickers' SQL ORDER BY, then by id.</summary>
 	private static List<DropDownDto> Sorted(IEnumerable<DropDownDto> items) =>
 		items.OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Id).ToList();
 

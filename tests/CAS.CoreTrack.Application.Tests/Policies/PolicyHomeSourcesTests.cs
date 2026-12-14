@@ -33,7 +33,7 @@ public sealed class PolicyHomeSourcesTests : PolicyTestBase
 	public async Task BR_ACC_007_policy_awaiting_counts_only_my_unacknowledged_assigned_live_documents()
 	{
 		var department = await CreateIdAsync(ToDepartments(Department19));
-		var team = await CreateIdAsync(ToBusinessUnits(AlphaTeam));
+		var team = await CreateIdAsync(ToBusinessUnits(RosterAlpha));
 		await CreateIdAsync(ToDepartments(Department7));                // not mine
 		var deleted = await CreateIdAsync(ToEmployees(Agent10));
 		await As(PolicyDb.Admin, s => s.DeleteAsync(deleted));          // deleted: nothing
@@ -44,7 +44,7 @@ public sealed class PolicyHomeSourcesTests : PolicyTestBase
 		await AcknowledgeAsync(Agent10, team);
 		Assert.Equal(0, await AwaitingAsync(Agent10));
 
-		Assert.Equal(1, await AwaitingAsync(Dl19));  // the department document only (team 300 is not team 100)
+		Assert.Equal(1, await AwaitingAsync(Dl19));  // the department document only (Dl19 is not on roster team 500)
 		Assert.Equal(0, await AwaitingAsync(null));  // a login with no employee id
 	}
 

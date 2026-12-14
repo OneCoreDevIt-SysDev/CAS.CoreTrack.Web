@@ -151,13 +151,13 @@ public sealed class PolicyServiceTests : PolicyTestBase
 	{
 		var department = await Assert.ThrowsAsync<ValidationException>(() => CreateAsync(Dl19, ToDepartments(Department7)));
 		Assert.Equal([PolicyMessages.DepartmentOutsideOwn], department.Errors["DepartmentIds"]);
-		var team = await Assert.ThrowsAsync<ValidationException>(() => CreateAsync(Dl19, ToBusinessUnits(BravoTeam)));
+		var team = await Assert.ThrowsAsync<ValidationException>(() => CreateAsync(Dl19, ToBusinessUnits(RosterBravo)));
 		Assert.Equal([PolicyMessages.BusinessUnitOutsideOwn], team.Errors["BusinessUnitIds"]);
 		var employee = await Assert.ThrowsAsync<ValidationException>(() => CreateAsync(Dl19, ToEmployees(Agent20)));
 		Assert.Equal([PolicyMessages.EmployeeOutsideOwn], employee.Errors["EmployeeIds"]);
 
 		Assert.NotNull((await CreateAsync(Dl19, ToDepartments(Department19))).Data);
-		Assert.NotNull((await CreateAsync(Dl19, ToBusinessUnits(AlphaTeam))).Data);
+		Assert.NotNull((await CreateAsync(Dl19, ToBusinessUnits(RosterAlpha))).Data);
 		Assert.NotNull((await CreateAsync(Dl19, ToEmployees(Agent10))).Data);
 	}
 
@@ -253,7 +253,7 @@ public sealed class PolicyServiceTests : PolicyTestBase
 	[Fact]
 	public async Task BR_POL_004_add_employees_skip_reasons()
 	{
-		var id = await CreateIdAsync(ToBusinessUnits(AlphaTeam), Dl19);
+		var id = await CreateIdAsync(ToBusinessUnits(RosterAlpha), Dl19);
 		await AcknowledgeAsync(Agent10, id);
 
 		var result = (await As(Dl19, s => s.AddEmployeesAsync(id,
@@ -268,8 +268,9 @@ public sealed class PolicyServiceTests : PolicyTestBase
 				new PolicySkippedEmployeeDto(Agent20, PolicySkipReasons.OutsideDepartment)
 			],
 			result.Skipped);
-		// Ruling R3's employee row: the employee's current department and team.
-		Assert.Equal(1, Pol.Count("DocumentPermissions", $"DocumentId = {id} AND DepartmentId = 19 AND TeamId = 300 AND EmployeeId = {Stl}"));
+		// Ruling R3's employee row: the employee's current HRIS department and current roster team (ISS-010; Stl is
+		// not rostered, so none, and never their HRIS team 300).
+		Assert.Equal(1, Pol.Count("DocumentPermissions", $"DocumentId = {id} AND DepartmentId = 19 AND TeamId IS NULL AND EmployeeId = {Stl}"));
 		Assert.Contains(Stl, (await SummaryAsync(AdminId, id)).Employees.Select(e => e.EmployeeId));
 
 		var nothing = await As(AdminId, s => s.AddEmployeesAsync(id, new AddPolicyEmployeesRequest { EmployeeIds = [Stl] }));
@@ -287,13 +288,13 @@ public sealed class PolicyServiceTests : PolicyTestBase
 	[Fact]
 	public async Task BR_POL_004_summary_defaults_to_all_and_filters_by_status_and_name()
 	{
-		var id = await CreateIdAsync(ToBusinessUnits(AlphaTeam));
+		var id = await CreateIdAsync(ToBusinessUnits(RosterAlpha));
 		await AcknowledgeAsync(Agent10, id);
 
 		var all = await SummaryAsync(AdminId, id);
-		Assert.Equal([TlA, Agent10, Agent11], all.Employees.Select(e => e.EmployeeId).Order());
+		Assert.Equal([Agent10, Agent11], all.Employees.Select(e => e.EmployeeId).Order());
 		Assert.Equal([Agent10], (await SummaryAsync(AdminId, id, "Acknowledged")).Employees.Select(e => e.EmployeeId));
-		Assert.Equal([TlA, Agent11], (await SummaryAsync(AdminId, id, "pending")).Employees.Select(e => e.EmployeeId).Order());
+		Assert.Equal([Agent11], (await SummaryAsync(AdminId, id, "pending")).Employees.Select(e => e.EmployeeId).Order());
 		Assert.Equal([Agent11], (await SummaryAsync(AdminId, id, search: "first11")).Employees.Select(e => e.EmployeeId));
 
 		var acknowledged = all.Employees.Single(e => e.EmployeeId == Agent10);

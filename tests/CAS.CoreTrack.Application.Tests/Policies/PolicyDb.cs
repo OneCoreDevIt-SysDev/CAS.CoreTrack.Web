@@ -34,6 +34,13 @@ public sealed class PolicyDb : IDisposable
 
 	public const int Department19 = 19, Department7 = 7;
 	public const int AlphaTeam = 100, BravoTeam = 200, LeadTeam = 300;
+
+	/// <summary>
+	/// Team Roster teams (ScorecardDb's seed, ISS-010): RosterAlpha (department 19) holds Agent10 and Agent11, RosterBravo
+	/// (department 7) holds Agent20. The ids differ from the HRIS teams (100 / 200) so reading the wrong source fails.
+	/// Nobody else is rostered (TlA, TlB, Dl19, Dl7, Stl, Om, Admin are not).
+	/// </summary>
+	public const int RosterAlpha = ScorecardDb.RosterAlpha, RosterBravo = ScorecardDb.RosterBravo;
 	public const int ManagementRole = 1, HrManagerRole = 2, RetiredRole = 3;
 
 	/// <summary>A minimal real Word package: passes the content check AND the package inspector (final fix wave).</summary>
@@ -210,6 +217,16 @@ public sealed class PolicyDb : IDisposable
 	}
 
 	public void Deactivate(int id) => Db.Exec($"UPDATE app.OperationEmployeeView SET IsActive = 0 WHERE EmployeeId = {id}");
+
+	/// <summary>Moves an employee to another roster team (their active rows end, a new active row starts); HRIS is untouched.</summary>
+	public void MoveOnRoster(int id, int rosterTeamId)
+	{
+		Unroster(id);
+		Db.Roster(id, rosterTeamId, null);
+	}
+
+	/// <summary>Ends every active roster row of the employee (HRIS is untouched).</summary>
+	public void Unroster(int id) => Db.Exec($"UPDATE app.EmployeeRosters SET IsActive = 0 WHERE EmployeeId = {id}");
 
 	/// <summary>The files written under the policy purpose folder (the store's real disk).</summary>
 	public string[] StoredFiles()

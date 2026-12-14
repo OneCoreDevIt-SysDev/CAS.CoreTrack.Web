@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using CAS.CoreTrack.Application.Common.Interfaces;
+using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.App;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Pol;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Views.Hris;
 
@@ -15,9 +16,12 @@ public sealed class PolicyRequiredPair
 	public int EmployeeId { get; set; }
 }
 
-/// <summary>An HRIS employee as the Policies pages show them (app.OperationEmployeeView, the old portal's source).</summary>
-internal sealed record PolicyPerson(int EmployeeId, string FirstName, string LastName, int? DepartmentId, int? TeamId,
-	string? DepartmentName, string? TeamName, bool IsActive)
+/// <summary>
+/// An HRIS employee as the Policies pages show them (app.OperationEmployeeView, the old portal's source). No HRIS team:
+/// a Policies Business Unit is a Team Roster team (ISS-010, ADR 0011 decision 8).
+/// </summary>
+internal sealed record PolicyPerson(int EmployeeId, string FirstName, string LastName, int? DepartmentId,
+	string? DepartmentName, bool IsActive)
 {
 	public string FullName => $"{FirstName} {LastName}";
 }
@@ -49,11 +53,13 @@ internal sealed class PolicyReader(IUnitOfWork unitOfWork, IQueryExecutor execut
 
 	/// <summary>
 	/// BR-POL-004 / ruling R4, THE required set: the ACTIVE employees matching any assignment row of a LIVE document,
-	/// computed at query time and never stored. A department row matches the employee's current department; a team
-	/// (business unit) row the current department AND team; an employee row the employee id alone (a specifically
-	/// assigned employee who transfers stays assigned). Three equi-joins UNIONed, so it is one SQL-translatable
-	/// building block (distinct pairs, even when the directory repeats an employee). The table, the summary,
-	/// <c>/mine</c>, acknowledge, add-employees, Home awaiting and the tile all read it, so they cannot disagree.
+	/// computed at query time and never stored. A department row matches the employee's current HRIS department; a
+	/// business-unit row (a Team Roster team, ISS-010) the employees with an active <c>app.EmployeeRosters</c> row on
+	/// that team while the team is active (membership only: the row's department does not filter); an employee row the
+	/// employee id alone (a specifically assigned employee who transfers stays assigned). Three equi-joins UNIONed, so it
+	/// is one SQL-translatable building block (distinct pairs, even when the directory repeats an employee or the roster
+	/// holds two active rows). The table, the summary, <c>/mine</c>, acknowledge, add-employees, Home awaiting and the
+	/// tile all read it, so they cannot disagree.
 	/// </summary>
 	public IQueryable<PolicyRequiredPair> RequiredPairs()
 	{
@@ -65,10 +71,14 @@ internal sealed class PolicyReader(IUnitOfWork unitOfWork, IQueryExecutor execut
 			join e in active on (int?)p.DepartmentId equals e.DepartmentId
 			select new PolicyRequiredPair { DocumentId = p.DocumentId, EmployeeId = e.EmployeeId };
 
+		// ISS-010: TeamId is an app.RosterTeams id; never the HRIS team (an unrelated id space).
 		var byTeam =
 			from p in rows.Where(p => p.TeamId != null && p.EmployeeId == null)
-			join e in active on new { Department = (int?)p.DepartmentId, Team = p.TeamId }
-				equals new { Department = e.DepartmentId, Team = e.TeamId }
+			join member in unitOfWork.Repository<EmployeeRoster>().Query().Where(m => m.IsActive)
+				on p.TeamId equals (int?)member.TeamId
+			join team in unitOfWork.Repository<RosterTeam>().Query().Where(t => t.IsActive)
+				on member.TeamId equals team.TeamId
+			join e in active on member.EmployeeId equals e.EmployeeId
 			select new PolicyRequiredPair { DocumentId = p.DocumentId, EmployeeId = e.EmployeeId };
 
 		var byEmployee =
@@ -181,8 +191,8 @@ internal sealed class PolicyReader(IUnitOfWork unitOfWork, IQueryExecutor execut
 		if (wanted.Count == 0) return [];
 		var rows = await executor.ToListAsync(
 			Employees().Where(e => wanted.Contains(e.EmployeeId))
-				.Select(e => new PolicyPerson(e.EmployeeId, e.FirstName, e.LastName, e.DepartmentId, e.TeamId,
-					e.DepartmentName, e.TeamName, e.IsActive)), ct);
+				.Select(e => new PolicyPerson(e.EmployeeId, e.FirstName, e.LastName, e.DepartmentId,
+					e.DepartmentName, e.IsActive)), ct);
 
 		return rows.GroupBy(r => r.EmployeeId)
 			.Select(g => g.OrderByDescending(r => r.IsActive).ThenBy(r => r.DepartmentId).First())
@@ -190,8 +200,9 @@ internal sealed class PolicyReader(IUnitOfWork unitOfWork, IQueryExecutor execut
 	}
 
 	/// <summary>
-	/// The badges (ruling R10): the names at the label's level, by name. Department and team names come from the
-	/// directory (no department view is mapped); an id it does not know shows as "Department {id}" / "Business Unit {id}".
+	/// The badges (ruling R10): the names at the label's level, by name. Department names come from the directory (no
+	/// department view is mapped); business-unit names from <c>app.RosterTeams</c> (ISS-010). An id neither knows shows
+	/// as "Department {id}" / "Business Unit {id}".
 	/// </summary>
 	/// <param name="visibleEmployees">Narrows the employee badges to these employees (a Department Lead's reach, final
 	/// fix wave M2); null = every employee.</param>
@@ -210,15 +221,18 @@ internal sealed class PolicyReader(IUnitOfWork unitOfWork, IQueryExecutor execut
 		}
 
 		var departmentIds = rows.Select(r => r.DepartmentId).Distinct().ToList();
-		var teamIds = rows.Where(r => r.TeamId != null).Select(r => r.TeamId!.Value).Distinct().ToList();
+		var teamIds = rows.Where(r => r.TeamId != null && r.EmployeeId == null).Select(r => r.TeamId!.Value).Distinct().ToList();
 		var departments = (await executor.ToListAsync(Employees()
 				.Where(e => e.DepartmentId != null && departmentIds.Contains(e.DepartmentId.Value) && e.DepartmentName != null)
 				.Select(e => new { Id = e.DepartmentId!.Value, Name = e.DepartmentName! }).Distinct(), ct))
 			.GroupBy(d => d.Id).ToDictionary(g => g.Key, g => g.Min(d => d.Name)!);
-		var teams = (await executor.ToListAsync(Employees()
-				.Where(e => e.TeamId != null && teamIds.Contains(e.TeamId.Value) && e.TeamName != null)
-				.Select(e => new { Id = e.TeamId!.Value, Name = e.TeamName! }).Distinct(), ct))
-			.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.Min(t => t.Name)!);
+		// ISS-010: a business-unit row names its Team Roster team (an inactive team keeps its name on the label).
+		var teams = teamIds.Count == 0
+			? []
+			: (await executor.ToListAsync(unitOfWork.Repository<RosterTeam>().Query()
+					.Where(t => teamIds.Contains(t.TeamId))
+					.Select(t => new { t.TeamId, t.TeamName }), ct))
+				.ToDictionary(t => t.TeamId, t => t.TeamName);
 		var people = await PeopleAsync(rows.Where(r => r.EmployeeId != null).Select(r => r.EmployeeId!.Value), ct);
 
 		return rows.GroupBy(r => r.DocumentId).ToDictionary(g => g.Key, g =>
