@@ -3,12 +3,7 @@ import { Button } from "@shared/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@shared/components/ui/dialog";
-import { Label } from "@shared/components/ui/label";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@shared/components/ui/select";
-import { PickerLoadError } from "@features/policies/components/PickerLoadError";
-import { PickList } from "@features/policies/components/PickList";
+import { RosterEmployeePicker } from "@features/policies/components/RosterEmployeePicker";
 import { useAddEmployees } from "@features/policies/hooks/useAddEmployees";
 
 interface AddEmployeeDialogProps {
@@ -18,7 +13,7 @@ interface AddEmployeeDialogProps {
   onClose: () => void;
 }
 
-/** Add Employee (ruling R9): the pickers, then the answer: how many were added and why each other one was skipped. */
+/** Add Employee (ruling R9; ISS-010 roster pickers): the pickers, then the answer: how many were added and why each other one was skipped. */
 export function AddEmployeeDialog({ documentId, documentName, open, onClose }: AddEmployeeDialogProps) {
   const state = useAddEmployees(documentId, open);
   const { outcome, isSubmitting } = state;
@@ -38,29 +33,12 @@ export function AddEmployeeDialog({ documentId, documentName, open, onClose }: A
         </DialogHeader>
 
         <div className="min-w-0 space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="add-employee-department">Department</Label>
-            <Select value={state.departmentId ? String(state.departmentId) : ""} onValueChange={(value) => state.setDepartmentId(Number(value))} disabled={isSubmitting}>
-              <SelectTrigger id="add-employee-department" className="w-full"><SelectValue placeholder="Select Department" /></SelectTrigger>
-              <SelectContent>
-                {(state.departments.data ?? []).map((option) => <SelectItem key={option.id} value={String(option.id)}>{option.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            {state.departments.isError ? (
-              <PickerLoadError what="the departments" onRetry={() => void state.departments.refetch()} />
-            ) : null}
-          </div>
-          <PickList
-            label="Select Employees"
-            options={state.employees.options}
-            isLoading={state.employees.isLoading}
-            loadFailed={state.employees.isError}
-            onRetry={state.employees.retry}
+          <RosterEmployeePicker
+            picker={state.picker}
             value={state.selected}
             onChange={state.choose}
             disabled={isSubmitting}
             error={state.error}
-            emptyMessage="Select a department first."
           />
           <div aria-live="polite">
             {outcome ? (

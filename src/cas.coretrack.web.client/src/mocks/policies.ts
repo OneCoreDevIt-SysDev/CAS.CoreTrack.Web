@@ -8,7 +8,7 @@ import type {
 } from "@features/policies/types";
 import { MOCK_ROLE, mockUser } from "./fixtures";
 import { buildPolicyDocx, type MockStamp } from "./policyDocx";
-import { DEPARTMENTS, PEOPLE, SFR3, TEAMS, manilaNow, nameOf, person } from "./scorecards";
+import { DEPARTMENTS, PEOPLE, SFR3, manilaNow, nameOf, person } from "./scorecards";
 
 /**
  * Mirrors PoliciesController for UI work: the DTO shapes, the envelope, the 400 keys, 404 out of reach, the 409
@@ -33,6 +33,19 @@ function persona(request: Request): Persona {
   return Number(actAs) > 0 ? { me: Number(actAs), manage: "none" } : { me: ADMIN, manage: "all" };
 }
 
+/**
+ * ISS-010: Policies teams are Team Roster teams. Their ids (5xx/6xx) are deliberately unlike the HRIS team ids the
+ * shared people carry (191/192/71), and membership crosses them (Juan is HRIS Team Alpha but on roster team 502), so
+ * a screen or handler reading the wrong source shows the wrong people. Keyed by the roster team's department.
+ */
+const ROSTER_TEAMS: Record<number, DropDownDto[]> = {
+  [SFR3]: [{ id: 501, name: "Recovery - Prevention Saves" }, { id: 502, name: "Collections - Early Stage" }],
+  [SUPPORT]: [{ id: 601, name: "Inbound Care" }],
+};
+/** Each employee's current active roster team (ADR 0011 decision 6); absent = unrostered. */
+const ROSTER_OF: Record<number, number> = { [ADMIN]: 501, 2001: 502, 2002: 501, 2003: 601 };
+const rosterDepartment = (teamId: number) => Number(Object.entries(ROSTER_TEAMS).find(([, list]) => list.some((t) => t.id === teamId))?.[0]) || undefined;
+
 const ROLES: PolicyManagementRoleDto[] = [
   { managementRoleId: 1, roleCode: "Management", roleLabel: "Management", templatePlaceholder: "{ManagementSignature}", displayOrder: 1 },
   { managementRoleId: 2, roleCode: "HR_MANAGER", roleLabel: "HR Manager", templatePlaceholder: "{HRManagerSignature}", displayOrder: 2 },
@@ -56,13 +69,13 @@ function doc(id: number, name: string, rows: Row[], extra: Partial<StoredDocumen
 }
 
 // 5: whole company, the Admin acknowledged; 4: migrated, no file yet (preview 409); 3: one Support employee;
-// 2: Team Alpha, two signer roles (Management signed, HR Manager not), Juan acknowledged and his copy signed;
+// 2: roster team 502 (Juan), two signer roles (Management signed, HR Manager not), Juan acknowledged and his copy signed;
 // 1: SFR3, Ana acknowledged. The DL (Support) manages 3, 4 and 5 only.
 let documents: StoredDocument[] = [
   doc(5, "Information Security Awareness", [{ departmentId: SFR3 }, { departmentId: SUPPORT }], { acks: new Map([[ADMIN, signed(ADMIN, "2026-11-20T10:00:00")]]) }),
   doc(4, "Attendance Policy (2024)", [{ departmentId: SUPPORT }], { fileAvailable: false }),
-  doc(3, "Remote Work Guidelines", [{ departmentId: SUPPORT, teamId: 71, employeeId: 2003 }]),
-  doc(2, "Data Privacy Policy", [{ departmentId: SFR3, teamId: 191 }], {
+  doc(3, "Remote Work Guidelines", [{ departmentId: SUPPORT, teamId: 601, employeeId: 2003 }]),
+  doc(2, "Data Privacy Policy", [{ departmentId: SFR3, teamId: 502 }], {
     roleIds: [1, 2],
     acks: new Map([[2001, signed(2001, "2026-11-18T14:20:00")]]),
     management: new Map([[1, signed(ADMIN, "2026-11-13T08:00:00")]]),
@@ -79,11 +92,11 @@ const invalid = (errors: Record<string, string[]>) => fail(400, "One or more val
 const isHr = (request: Request) => MOCK_ROLE === "hr" || (mockUser.canPreview && request.headers.get(PREVIEW_HEADER) === "HR_PERSONNEL");
 const find = (id: unknown) => documents.find((d) => d.id === Number(id));
 const deptName = (id: number) => DEPARTMENTS.find((d) => d.id === id)?.name ?? `Department ${id}`;
-const teamName = (id?: number) => Object.values(TEAMS).flat().find((t) => t.id === id)?.name;
+const teamName = (id?: number) => Object.values(ROSTER_TEAMS).flat().find((t) => t.id === id)?.name;
 
-/** R4: the active employees matching any row (an employee row on the id alone). */
+/** R4 (ISS-010): employee row = the id; Business Unit row = roster membership only; department row = HRIS department. */
 const required = (d: StoredDocument) =>
-  PEOPLE.filter((p) => d.rows.some((r) => (r.employeeId ? r.employeeId === p.id : p.departmentId === r.departmentId && (!r.teamId || r.teamId === p.teamId))));
+  PEOPLE.filter((p) => d.rows.some((r) => (r.employeeId ? r.employeeId === p.id : r.teamId ? ROSTER_OF[p.id] === r.teamId : p.departmentId === r.departmentId)));
 const managed = (d: StoredDocument, who: Persona) => who.manage === "all" || (typeof who.manage === "number" && d.rows.some((r) => r.departmentId === who.manage));
 /** Final fix wave (M2): a Department Lead reaches the employees of their own department only; the others, everyone. */
 const inReach = (who: Persona, employeeId: number) => who.manage === "all" || (typeof who.manage === "number" && person(employeeId)?.departmentId === who.manage);
@@ -95,8 +108,9 @@ const signers = (d: StoredDocument) => ROLES.filter((r) => (d.roleIds.length ? d
 
 /** R3: Department over Business Unit over Specific Employees, with the names at that level. */
 function level(d: StoredDocument, who: Persona): { label: string; targets: string[] } {
-  if (d.rows.some((r) => !r.teamId)) return { label: "Department", targets: [...new Set(d.rows.filter((r) => !r.teamId).map((r) => deptName(r.departmentId)))] };
-  if (d.rows.some((r) => !r.employeeId)) return { label: "Business Unit", targets: [...new Set(d.rows.filter((r) => !r.employeeId).map((r) => teamName(r.teamId) ?? `Team ${r.teamId}`))] };
+  // An employee row may have no team (unrostered, ISS-010), so a department row is one with neither id.
+  if (d.rows.some((r) => !r.teamId && !r.employeeId)) return { label: "Department", targets: [...new Set(d.rows.filter((r) => !r.teamId && !r.employeeId).map((r) => deptName(r.departmentId)))] };
+  if (d.rows.some((r) => !r.employeeId)) return { label: "Business Unit", targets: [...new Set(d.rows.filter((r) => !r.employeeId).map((r) => teamName(r.teamId) ?? `Business Unit ${r.teamId}`))] };
   return { label: "Specific Employees", targets: d.rows.filter((r) => inReach(who, r.employeeId!)).map((r) => (person(r.employeeId!) ? nameOf(person(r.employeeId!)!) : `Employee ${r.employeeId}`)) };
 }
 
@@ -138,7 +152,7 @@ function summary(d: StoredDocument, who: Persona, status: string, search: string
     const ack = d.acks.get(p.id);
     const copy = d.copies.get(p.id);
     return {
-      employeeId: p.id, employeeName: nameOf(p), departmentName: deptName(p.departmentId), businessUnit: teamName(p.teamId),
+      employeeId: p.id, employeeName: nameOf(p), departmentName: deptName(p.departmentId), businessUnit: teamName(ROSTER_OF[p.id]),
       status: ack ? "Acknowledged" : "Pending", acknowledgedAt: ack?.at, isRequired: people.includes(p),
       copySigned: !!copy, copySignedBy: copy ? nameOf(person(copy.by) ?? PEOPLE[0]) : undefined, copySignedAt: copy?.at,
       canSignCopy: !!ack, canDownload: !!ack,
@@ -192,12 +206,22 @@ export const policyHandlers = [
     const { manage } = persona(request);
     return ok(typeof manage === "number" ? DEPARTMENTS.filter((d) => d.id === manage) : DEPARTMENTS);
   }),
-  http.get(`${base}/dropdowns/business-units`, ({ request }) => ok(TEAMS[Number(new URL(request.url).searchParams.get("departmentId"))] ?? [])),
+  http.get(`${base}/dropdowns/business-units`, ({ request }) => {
+    const { manage } = persona(request);
+    const department = Number(new URL(request.url).searchParams.get("departmentId"));
+    return ok(typeof manage === "number" && department !== manage ? [] : ROSTER_TEAMS[department] ?? []);
+  }),
+  // ISS-010: both ids are required ints on the server (400 without businessUnitId); the roster team's members in
+  // reach, never the caller.
   http.get(`${base}/dropdowns/employees`, ({ request }) => {
+    const who = persona(request);
     const params = new URL(request.url).searchParams;
+    const missing = ["departmentId", "businessUnitId"].filter((key) => !(Number(params.get(key)) > 0));
+    if (missing.length > 0) return invalid(Object.fromEntries(missing.map((key) => [key, [`The ${key} field is required.`]])));
     const department = Number(params.get("departmentId"));
-    const team = params.get("businessUnitId") ? Number(params.get("businessUnitId")) : null;
-    return ok<DropDownDto[]>(PEOPLE.filter((p) => p.departmentId === department && (team === null || p.teamId === team)).map((p) => ({ id: p.id, name: nameOf(p) })));
+    const team = Number(params.get("businessUnitId"));
+    if (rosterDepartment(team) !== department) return ok<DropDownDto[]>([]);
+    return ok<DropDownDto[]>(PEOPLE.filter((p) => p.id !== who.me && ROSTER_OF[p.id] === team && inReach(who, p.id)).map((p) => ({ id: p.id, name: nameOf(p) })));
   }),
   http.get(`${base}/:id/summary`, ({ request, params }) => {
     const d = find(params.id);
@@ -250,11 +274,13 @@ export const policyHandlers = [
     const upload = form.get("file");
     if (!(upload instanceof File)) errors.File = ["Upload the policy document (.docx)."];
     else if (!upload.name.toLowerCase().endsWith(".docx")) errors.File = [`“${upload.name}” is not an accepted file type. Use DOCX.`];
+    // ISS-010: Business Unit targets are roster team ids; an HRIS team id (191, 71, …) is refused.
+    if (units.some((id) => rosterDepartment(id) === undefined)) errors.BusinessUnitIds = ["One or more business units are not available. Choose them from the list."];
     if (roleIds.some((id) => !ROLES.some((r) => r.managementRoleId === id))) errors.ManagementRoleIds = ["One or more signer roles are not available. Choose them from the list."];
     // R2: a Department Lead publishes only into their own department.
     if (typeof who.manage === "number") {
       if (departments.some((id) => id !== who.manage)) errors.DepartmentIds = ["You can publish only to your own department."];
-      if (units.some((id) => !(TEAMS[who.manage as number] ?? []).some((t) => t.id === id))) errors.BusinessUnitIds = ["You can publish only to business units of your own department."];
+      if (units.some((id) => rosterDepartment(id) !== who.manage)) errors.BusinessUnitIds = ["You can publish only to business units of your own department."];
       if (employees.some((id) => person(id)?.departmentId !== who.manage)) errors.EmployeeIds = ["You can publish only to employees of your own department."];
     }
     if (Object.keys(errors).length > 0) return invalid(errors);
@@ -262,8 +288,8 @@ export const policyHandlers = [
     const rows: Row[] = departments.length
       ? departments.map((departmentId) => ({ departmentId }))
       : units.length
-        ? units.map((teamId) => ({ departmentId: Number(Object.entries(TEAMS).find(([, list]) => list.some((t) => t.id === teamId))?.[0]), teamId }))
-        : employees.map((id) => ({ departmentId: person(id)!.departmentId, teamId: person(id)!.teamId, employeeId: id }));
+        ? units.map((teamId) => ({ departmentId: rosterDepartment(teamId)!, teamId }))
+        : employees.map((id) => ({ departmentId: person(id)!.departmentId, teamId: ROSTER_OF[id], employeeId: id }));
     const created = { ...doc(nextId++, name, rows, { roleIds }), createdAt: manilaNow() };
     documents = [created, ...documents];
     return ok(listItem(created, who), "Document submitted successfully!");
@@ -284,7 +310,7 @@ export const policyHandlers = [
       else if (required(d).includes(p)) skipped.push({ employeeId: id, reason: "already_assigned" });
       else if (typeof who.manage === "number" && p.departmentId !== who.manage) skipped.push({ employeeId: id, reason: "outside_department" });
       else {
-        d.rows.push({ departmentId: p.departmentId, teamId: p.teamId, employeeId: id });
+        d.rows.push({ departmentId: p.departmentId, teamId: ROSTER_OF[id], employeeId: id });
         added.push(id);
       }
     }
