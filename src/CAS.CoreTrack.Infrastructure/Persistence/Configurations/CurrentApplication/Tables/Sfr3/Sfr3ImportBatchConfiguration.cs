@@ -10,11 +10,11 @@ public class Sfr3ImportBatchConfiguration : IEntityTypeConfiguration<Sfr3ImportB
 	{
 		builder.ToTable("ImportBatches", "sfr3", t =>
 		{
-			// Values of Sfr3ImportTypes.
+			// Values of Sfr3ImportTypes; text as SQL Server stores it (Current/sfr3_tables.sql).
 			t.HasCheckConstraint("CK_ImportBatches_ImportType",
-				"[ImportType] IN (N'PERFORMANCE_METRICS', N'SCORECARD_AGGREGATES')");
+				"[ImportType] = N'SCORECARD_AGGREGATES' OR [ImportType] = N'PERFORMANCE_METRICS'");
 			t.HasCheckConstraint("CK_ImportBatches_Counts",
-				"[RowsRead] >= 0 AND [RowsImported] >= 0 AND [RowsUpdated] >= 0 AND [RowsUnmatched] >= 0 AND [RowsRejected] >= 0");
+				"[RowsRead] >= (0) AND [RowsImported] >= (0) AND [RowsUpdated] >= (0) AND [RowsUnmatched] >= (0) AND [RowsRejected] >= (0)");
 		});
 		builder.HasKey(e => e.ImportBatchId).HasName("PK_ImportBatches");
 		builder.Property(e => e.ImportBatchId).HasColumnName("ImportBatchId").ValueGeneratedOnAdd();
