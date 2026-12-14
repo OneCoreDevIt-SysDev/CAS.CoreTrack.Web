@@ -2,7 +2,7 @@ using static CAS.CoreTrack.Application.Common.Access.AccessTypeCodes;
 
 namespace CAS.CoreTrack.Application.Common.Access;
 
-/// <summary>The record-scope policies, one per RBAC matrix (ADR 0006). Later plans add Policies, SFR3 and EVR.</summary>
+/// <summary>The record-scope policies, one per RBAC matrix (ADR 0006). Later plans add EVR.</summary>
 public static class ScopePolicies
 {
 	/// <summary>
@@ -90,6 +90,28 @@ public static class ScopePolicies
 			[SeniorTeamLead] = RecordReach.TeamAndSubTeam,
 			[TeamLead] = RecordReach.Team,
 			[Agent] = RecordReach.Own
+		}
+	};
+
+	/// <summary>
+	/// SFR3 Analytics (Plan 08 ruling R1, BR-SFR3-001): the module is management data for the whole campaign, so it is all
+	/// or nothing per access type. Admin, OM and BPM reach every imported row; everyone else reaches none and gets 403
+	/// even with a mis-granted <c>sfr3.*</c> code (<c>Sfr3Access</c>). They see SFR3 scores only inside the Scorecard and
+	/// Performance Evaluation records they can open (BR-SCR-003, BR-PEV-011). No overlay, no self rule, no write types:
+	/// imported rows are never edited (BR-SFR3-007), and import / link are gated by <c>sfr3.create</c>.
+	/// </summary>
+	public static readonly ScopePolicy Sfr3 = new()
+	{
+		Reach = new Dictionary<string, RecordReach>
+		{
+			[Admin] = RecordReach.All,
+			[OperationsManager] = RecordReach.All,
+			[BusinessProcessManager] = RecordReach.All,
+			[HrPersonnel] = RecordReach.None,
+			[DepartmentLead] = RecordReach.None,
+			[SeniorTeamLead] = RecordReach.None,
+			[TeamLead] = RecordReach.None,
+			[Agent] = RecordReach.None
 		}
 	};
 }

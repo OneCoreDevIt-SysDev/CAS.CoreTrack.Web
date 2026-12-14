@@ -93,6 +93,54 @@ and `UpdatedAt` are set when a re-upload marks a copy `IsCurrent = 0`.
 Headers are matched case-insensitively; a missing required column refuses the file (400 with the
 names). Files are read on the server with ClosedXML (ruling R5), `.xlsx` only, first worksheet.
 
+As built (Plan 08 Task 3; `Features/Sfr3/Sfr3Importer.cs`, `Infrastructure/Sfr3/Sfr3FileParser.cs`):
+
+- **Whole-file 400** only for: no file, an extension other than `.xlsx` (`.csv` and `.xls` included,
+  ruling R5), more than 20 MB, content that is not a ZIP or not a readable workbook, a package that
+  unpacks to more than 200 MB or holds more than 10,000 entries (zip-bomb guard), an empty worksheet,
+  a known column header repeated, or a missing required column. Nothing is stored and no batch is
+  written. The uploaded file itself is never kept (deferred, `Manual/Deferred/sfr3_align_3_FileStorage.sql`).
+- **Header row** = the first used row of the first worksheet, as in the old controllers. A header's
+  column is its real column number (the old code counted only the non-empty header cells, so a blank
+  header shifted every later column). Unknown columns are ignored.
+- **Blank rows**: a row is skipped (and not counted) only when every known column is blank. The old
+  code skipped a row whose required columns were blank even when it had a score or notes; here such a
+  row is read and rejected with its reasons.
+- **Per-row checks** (each failing row is rejected, counted in `RowsRejected` and listed with its
+  spreadsheet row number, column and reason; a row lists every reason it fails): NAME, TEAM and the
+  cadence (`CADENCE` / `SCORECARD_CADENCE`) required; the period (`START_OF_PERIOD` / `MONTH`)
+  required and a date (a date cell, or text read in en-US such as `06/01/2026` or `2026-06-01`; an
+  unformatted number is not read as an Excel date serial, as in the old import); PERFORMANCE_SCORE
+  empty = no score (Grey), otherwise a number from 0 to 999.999, rounded to 3 decimals away from zero
+  as DECIMAL(6,3) stores it (79.9995 is stored as 80.000); an Excel error value (#N/A) in any read
+  column is a rejection; a text longer than its column (NAME 300, TEAM and SUB_TEAM 500, cadence 100,
+  COLOR 50) is a rejection, so one long cell cannot fail the whole file's insert.
+- **Duplicates within one file**: two or more rows with the same NAME (trimmed, case-insensitive),
+  period and cadence: the LAST row in the file is imported, and each earlier one is rejected with a
+  `Duplicate` issue naming the row kept ("Duplicate in this file: row 9 has the same NAME, MONTH and
+  SCORECARD_CADENCE, so row 9 was imported and this row was not."). This keeps one current copy per
+  key (BR-SFR3-005) and loses no row silently (BR-SFR3-006).
+- Stored text is trimmed; an empty SUB_TEAM, NOTES or COLOR is stored as NULL (the old import stored
+  an empty string).
+
+### Import counts
+
+Every upload writes one `sfr3.ImportBatches` row (BR-SFR3-006) with these counts:
+
+| Count | Definition |
+|-------|------------|
+| `RowsRead` | Data rows under the header that are not fully blank. Always `RowsImported + RowsRejected`. |
+| `RowsImported` | Rows this batch inserted, new or replacing a current copy; all are inserted with `IsCurrent = 1` and this `ImportBatchId`. |
+| `RowsUpdated` | Of `RowsImported`, the rows whose key (name, period, cadence; trimmed, case-insensitive) already had a current copy, which this batch set to `IsCurrent = 0`. A re-upload of identical content still counts (open question (bf)). |
+| `RowsUnmatched` | Of `RowsImported`, the rows stored with no `EmployeeId`: no active roster name matched, or two or more employees did (BR-SFR3-004). |
+| `RowsRejected` | Rows not imported: a failed per-row check, or an earlier duplicate in the same file. |
+
+`ErrorsJson` is a JSON array (camelCase) of issues `{ row, field, message, kind }`, ordered by row:
+`kind` is `Rejected` (a failed check), `Duplicate` (an earlier row of the same key in the file; both
+counted in `RowsRejected`) or `Ambiguous` (imported, but the name matches two or more employees on the
+active roster, so it has no employee id; counted in `RowsUnmatched`). NULL when there is none. The
+import answer and `GET /api/sfr3/imports/{id}` return it as `issues`.
+
 ## Lifecycle
 
 There is no record lifecycle (no Pending, Completed or signature). The data moves through:
@@ -202,19 +250,25 @@ refused during an Admin preview of a narrower role (ADR 0007); reads are allowed
 
 ## Endpoints
 
-Planned (Plan 08, rulings R1, R6, R7, R11). Swagger holds the full reference once built.
+Plan 08 rulings R1, R6, R7, R11. Built in Task 3 (`Sfr3Controller`, `Sfr3ImportService`,
+`Sfr3RowService`) except the dashboard (Task 4). Swagger holds the full reference.
 
 | Method | Route | Permission | Purpose |
 |--------|-------|------------|---------|
-| POST | `/api/sfr3/imports/metrics` | `sfr3.create` | Upload the Performance Metrics `.xlsx` (multipart), create the batch, return the counts and rejected rows (BR-SFR3-004 to BR-SFR3-006) |
-| POST | `/api/sfr3/imports/aggregates` | `sfr3.create` | Same for the Scorecard Aggregate file (multipart) |
-| GET | `/api/sfr3/imports` | `sfr3.view` | Import batches, newest first |
-| GET | `/api/sfr3/imports/{id}` | `sfr3.view` | One batch with its counts and `ErrorsJson` |
-| GET | `/api/sfr3/unmatched` | `sfr3.view` | Imported rows with no employee id |
-| POST | `/api/sfr3/unmatched/{id}/link` | `sfr3.create` | Set `EmployeeId` on that SFR3 row only; never writes the roster (BR-SFR3-004, R11) |
-| GET | `/api/sfr3/metrics` | `sfr3.view` | Read-only list of Performance Metric rows, `IsCurrent = 1` by default, period and cadence filters (BR-SFR3-007) |
-| GET | `/api/sfr3/aggregates` | `sfr3.view` | Read-only list of Scorecard Aggregate rows, `IsCurrent = 1` by default, period and cadence filters; shows `Color` |
-| GET | `/api/sfr3/dashboard?grain=&period=` | `sfr3.view` | The read model from the pure `Sfr3Analytics` class: periods, coverage, organisation and team buckets, employee series, watchlist with every fired trigger, rankings, Notes KPIs (BR-SFR3-002, BR-SFR3-003) |
+| POST | `/api/sfr3/imports/metrics` | `sfr3.create` | Upload the Performance Metrics `.xlsx` (multipart, field `file`, request limit 21,000,000 bytes), create the batch, answer `Sfr3ImportBatchDetailDto` (counts + `issues`) (BR-SFR3-004 to BR-SFR3-006) |
+| POST | `/api/sfr3/imports/aggregates` | `sfr3.create` | Same for the Scorecard Aggregate file |
+| GET | `/api/sfr3/imports` | `sfr3.view` | Import batches, paged (`start`, `length`, `search` over file name and type, `sortColumn`, `sortDirection`), newest first by default; `importType=PERFORMANCE_METRICS` or `SCORECARD_AGGREGATES` narrows. Rows carry `importedByName` |
+| GET | `/api/sfr3/imports/{id}` | `sfr3.view` | One batch with its counts and `issues` (from `ErrorsJson`); 404 when there is none |
+| GET | `/api/sfr3/unmatched` | `sfr3.view` | Current rows with no employee id from BOTH tables, paged, newest period first; each row has `type` (`metrics` or `aggregates`) and `id` (MetricId or AggregateId), `period`, `cadence`; `type=metrics` or `type=aggregates` narrows to one table |
+| POST | `/api/sfr3/unmatched/{id}/link` | `sfr3.create` | Body `{ "type": "metrics" \| "aggregates", "employeeId": n }` (the type says which table `{id}` is in). Sets `EmployeeId` on that current row only; never writes the roster (BR-SFR3-004, R11). 404: no current row of that type and id (a retired copy included); 409: the row already has an employee, or the employee has no active `app.EmployeeRosters` row; 400: a bad type |
+| GET | `/api/sfr3/metrics` | `sfr3.view` | Read-only list of current Performance Metric rows (Id, EmployeeId, SystemName, StartOfPeriod, Cadence, PerformanceScore, Team, SubTeam, Notes, ImportBatchId), paged, newest period first by default; filters `from`, `to` (inclusive, on StartOfPeriod), `cadence`, `team` (exact), `search` (name, team, sub-team, cadence) |
+| GET | `/api/sfr3/aggregates` | `sfr3.view` | Read-only list of current Scorecard Aggregate rows (Id, EmployeeId, SystemName, Month, Team, SubTeam, Color, PerformanceScore, ScorecardCadence, ImportBatchId), same paging and filters on Month; `search` also covers Color |
+| GET | `/api/sfr3/dashboard?grain=&period=` | `sfr3.view` | The read model from the pure `Sfr3Analytics` class: periods, coverage, organisation and team buckets, employee series, watchlist with every fired trigger, rankings, Notes KPIs (BR-SFR3-002, BR-SFR3-003). Task 4 |
+
+The two lists show current rows only: BR-SFR3-005 says older copies are never shown, so there is no
+"include history" switch (ruling R6 said "IsCurrent = 1 by default"; the rule wins). Permission strings
+are `Sfr3Permissions.View` / `Sfr3Permissions.Create` on the server; the client must use the same
+`sfr3.view` / `sfr3.create`.
 
 Reads need `sfr3.view`; the two imports and the link need `sfr3.create` (and the Admin, OM or BPM
 check, BR-SFR3-001). There is no PUT or DELETE on any imported row (BR-SFR3-007). The old routes, for reference:
@@ -248,6 +302,21 @@ To be filled in as the plan is built (Tasks 2 onward). Recorded so far:
 - Parity difference (ruling R9): the old dashboard let the stored `Color` override the score at
   month grain, so a row with score 55 and Color "green" was Green there; CoreTrack bands by score
   only (Red) and shows `Color` only in the Scorecard Aggregate table. Open question (bc).
+- Re-upload order (BR-SFR3-005): the import retires the current copies and SAVES first, then inserts
+  the batch and the new rows, inside one transaction (`IUnitOfWork.ExecuteInTransactionAsync`), so
+  the filtered unique index never sees two current copies. EF Core already orders an UPDATE before
+  an INSERT of the same table in one save; the explicit first save does not rely on that. All writes
+  go through EF (no raw SQL, so the filtered-index SET options are always right, R4).
+- Two imports of the same row at the same moment: the second one's insert hits the filtered unique
+  index; the whole file is rolled back and the caller gets 409 "Another SFR3 import saved the same rows
+  at the same time ... Upload it again."
+- Matching reads every ACTIVE `app.EmployeeRosters` row with a system name (the team's own active
+  flag is not checked, as BR-SFR3-004 says "active roster row"); two active rows of the SAME employee
+  with the same name are one match, not ambiguous. The link uses the same test for the employee.
+- Unreadable score: the old Performance Metrics import stored a non-numeric score as no score;
+  CoreTrack rejects the row (ruling R13, open question (bg)). An empty score is still no score.
+- The Sfr3Import file purpose (`FilePurposes`) still lists `csv` for the deferred file storage; the
+  import itself refuses `.csv` (ruling R5).
 
 ## Open questions
 
