@@ -24,7 +24,7 @@ public static class PolicyPackages
 
 	/// <summary>A minimal Word document (content types, package relationship, main part, its relationships).</summary>
 	public static byte[] Minimal(string? mainType = null, string? documentRelationships = null, string? body = null,
-		IReadOnlyDictionary<string, byte[]>? extra = null, string? extraContentTypes = null) =>
+		IReadOnlyDictionary<string, byte[]>? extra = null, string? extraContentTypes = null, string? packageRelationships = null) =>
 		Zip(new Dictionary<string, byte[]>
 		{
 			["[Content_Types].xml"] = Utf8(
@@ -35,7 +35,8 @@ public static class PolicyPackages
 				+ (extraContentTypes ?? string.Empty) + "</Types>"),
 			["_rels/.rels"] = Utf8(
 				"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
-				+ $"<Relationship Id=\"rId1\" Type=\"{RelationshipNs}officeDocument\" Target=\"word/document.xml\"/></Relationships>"),
+				+ $"<Relationship Id=\"rId1\" Type=\"{RelationshipNs}officeDocument\" Target=\"word/document.xml\"/>"
+				+ (packageRelationships ?? string.Empty) + "</Relationships>"),
 			["word/document.xml"] = Utf8(Head + (body ?? Body) + Tail),
 			["word/_rels/document.xml.rels"] = Utf8(
 				"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
@@ -77,6 +78,76 @@ public static class PolicyPackages
 			foreach (var (name, bytes) in entries)
 				Write(zip, name, bytes);
 		return stream.ToArray();
+	}
+
+	/// <summary>CT-06 R2: <paramref name="package"/> with one more entry, whatever names it already holds (ZIP allows it).</summary>
+	public static byte[] Append(byte[] package, string name, byte[] bytes)
+	{
+		var stream = new MemoryStream();
+		stream.Write(package);
+		using (var zip = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+			Write(zip, name, bytes);
+		return stream.ToArray();
+	}
+
+	/// <summary>
+	/// CT-06 R3: <paramref name="package"/> with the End Of Central Directory's two entry counts patched to
+	/// <paramref name="entries"/> (the central directory itself is unchanged, so the counts lie).
+	/// </summary>
+	public static byte[] WithEntryCount(byte[] package, ushort entries)
+	{
+		var copy = (byte[])package.Clone();
+		var eocd = EndOfCentralDirectory(copy);
+		BitConverter.TryWriteBytes(copy.AsSpan(eocd + 8, 2), entries);
+		BitConverter.TryWriteBytes(copy.AsSpan(eocd + 10, 2), entries);
+		return copy;
+	}
+
+	/// <summary>
+	/// CT-06 R3: <paramref name="package"/> rewritten as a zip64 archive declaring <paramref name="entries"/>: a zip64 End
+	/// Of Central Directory record and locator go in front of the classic record, whose counts become 0xFFFF.
+	/// </summary>
+	public static byte[] WithZip64EntryCount(byte[] package, ulong entries)
+	{
+		var eocd = EndOfCentralDirectory(package);
+		var classic = package.AsSpan(eocd).ToArray();
+		var centralDirectorySize = BitConverter.ToUInt32(classic, 12);
+		var centralDirectoryOffset = BitConverter.ToUInt32(classic, 16);
+
+		var output = new MemoryStream();
+		using (var writer = new BinaryWriter(output, Encoding.ASCII, leaveOpen: true))
+		{
+			writer.Write(package, 0, eocd);
+			// Zip64 End Of Central Directory record (56 bytes).
+			writer.Write(0x06064b50u);
+			writer.Write(44UL); // size of the rest of the record
+			writer.Write((ushort)45);
+			writer.Write((ushort)45);
+			writer.Write(0u);
+			writer.Write(0u);
+			writer.Write(entries); // entries on this disk
+			writer.Write(entries); // total entries
+			writer.Write((ulong)centralDirectorySize);
+			writer.Write((ulong)centralDirectoryOffset);
+			// Zip64 End Of Central Directory locator (20 bytes).
+			writer.Write(0x07064b50u);
+			writer.Write(0u);
+			writer.Write((ulong)eocd);
+			writer.Write(1u);
+			// The classic record, its counts saying "see zip64".
+			BitConverter.TryWriteBytes(classic.AsSpan(8, 2), (ushort)0xFFFF);
+			BitConverter.TryWriteBytes(classic.AsSpan(10, 2), (ushort)0xFFFF);
+			writer.Write(classic);
+		}
+
+		return output.ToArray();
+	}
+
+	private static int EndOfCentralDirectory(byte[] package)
+	{
+		for (var i = package.Length - 22; i >= 0; i--)
+			if (BitConverter.ToUInt32(package, i) == 0x06054b50) return i;
+		throw new InvalidOperationException("no End Of Central Directory record");
 	}
 
 	public static byte[] Utf8(string text) => Encoding.UTF8.GetBytes(text);

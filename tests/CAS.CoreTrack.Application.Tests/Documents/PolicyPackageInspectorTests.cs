@@ -26,6 +26,17 @@ public sealed class PolicyPackageInspectorTests
 		Assert.False(string.IsNullOrWhiteSpace(verdict.Reason));
 	}
 
+	/// <summary>Refused for this reason, not by some other check the fixture happens to trip.</summary>
+	private static async Task Refused(byte[] package, string reason)
+	{
+		var verdict = await Inspect(package);
+		Assert.False(verdict.Usable);
+		Assert.Equal(reason, verdict.Reason);
+	}
+
+	private const string Dangling = "a relationship to a part that is not in the package";
+	private const string Duplicate = "two entries with the same part name";
+
 	// ---- accepted ----
 
 	[Fact]
@@ -176,6 +187,124 @@ public sealed class PolicyPackageInspectorTests
 	{
 		await Refused([0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00, 1, 2, 3]);
 		await Refused([]);
+	}
+
+	// ---- CT-06 final re-review residuals ----
+
+	private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+	[Fact]
+	public async Task CT06_R1_a_dangling_internal_relationship_from_the_main_part_is_refused()
+	{
+		// The SDK throws InvalidOperationException on such a package (a 500 at preview), so the inspector refuses it.
+		await Refused(Minimal(documentRelationships: Relationship("image", "media/missing.png")), Dangling);
+		// Resolved from word/, not the package root: a target that exists only at the root does not count.
+		await Refused(Minimal(documentRelationships: Relationship("image", "x.png"),
+			extra: new Dictionary<string, byte[]> { ["x.png"] = Png }), Dangling);
+	}
+
+	[Fact]
+	public async Task CT06_R1_a_dangling_internal_relationship_from_the_package_rels_is_refused()
+	{
+		await Refused(Minimal(packageRelationships: Relationship("extended-properties", "docProps/app.xml")), Dangling);
+	}
+
+	[Fact]
+	public async Task CT06_R1_a_relative_parent_target_that_exists_is_accepted()
+	{
+		var extra = new Dictionary<string, byte[]> { ["customXml/item1.xml"] = Utf8("<b:Sources xmlns:b=\"urn:x\"/>") };
+		Assert.Equal(PolicyPackageVerdict.Accepted,
+			await Inspect(Minimal(documentRelationships: Relationship("customXml", "../customXml/item1.xml"), extra: extra)));
+		// Part names are case-insensitive, and a fragment is not part of the part name.
+		Assert.Equal(PolicyPackageVerdict.Accepted,
+			await Inspect(Minimal(documentRelationships: Relationship("customXml", "../CustomXML/Item1.xml#x"), extra: extra)));
+	}
+
+	[Fact]
+	public async Task CT06_R1_a_package_absolute_target_that_exists_is_accepted()
+	{
+		var extra = new Dictionary<string, byte[]> { ["word/styles.xml"] = Utf8("<w:styles xmlns:w=\"urn:x\"/>") };
+		Assert.Equal(PolicyPackageVerdict.Accepted,
+			await Inspect(Minimal(documentRelationships: Relationship("styles", "/word/styles.xml"), extra: extra)));
+		// The same absolute target, resolved against the package root, from the package relationships.
+		Assert.Equal(PolicyPackageVerdict.Accepted,
+			await Inspect(Minimal(packageRelationships: Relationship("styles", "/word/styles.xml"), extra: extra)));
+	}
+
+	[Fact]
+	public async Task CT06_R1_a_percent_encoded_target_that_exists_is_accepted()
+	{
+		var extra = new Dictionary<string, byte[]> { ["word/media/my image.png"] = Png };
+		Assert.Equal(PolicyPackageVerdict.Accepted,
+			await Inspect(Minimal(documentRelationships: Relationship("image", "media/my%20image.png"), extra: extra)));
+	}
+
+	[Fact]
+	public async Task CT06_R1_external_relationships_are_not_resolved_as_parts()
+	{
+		Assert.Equal(PolicyPackageVerdict.Accepted,
+			await Inspect(Minimal(documentRelationships: Relationship("hyperlink", "https://example.test/a%20b#top", external: true))));
+	}
+
+	[Fact]
+	public async Task CT06_R2_a_case_variant_duplicate_content_types_entry_is_refused()
+	{
+		var second = Utf8("<?xml version=\"1.0\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+			+ "<Default Extension=\"xml\" ContentType=\"application/xml\"/></Types>");
+		await Refused(Append(Minimal(), "[content_types].xml", second), Duplicate);
+	}
+
+	[Fact]
+	public async Task CT06_R2_a_duplicate_ordinary_part_is_refused()
+	{
+		var styles = Utf8("<w:styles xmlns:w=\"urn:x\"/>");
+		var package = Minimal(extra: new Dictionary<string, byte[]> { ["word/styles.xml"] = styles });
+
+		await Refused(Append(package, "word/styles.xml", styles), Duplicate);
+		await Refused(Append(package, "Word/Styles.XML", styles), Duplicate);
+		await Refused(Append(package, "word\\styles.xml", styles), Duplicate);
+	}
+
+	[Fact]
+	public async Task CT06_R3_an_eocd_declaring_1001_entries_is_refused_before_the_archive_is_enumerated()
+	{
+		var verdict = await Inspect(WithEntryCount(Minimal(), PolicyPackageInspector.MaxEntries + 1));
+
+		// Not "not a readable ZIP package" (what ZipArchive says after enumerating the four real entries).
+		Assert.Equal("too many entries", verdict.Reason);
+	}
+
+	[Fact]
+	public async Task CT06_R3_a_central_directory_longer_than_its_eocd_says_is_refused_before_enumeration()
+	{
+		// 1,004 central directory headers under an EOCD that claims four: ZipArchive would build every entry first.
+		var extra = Enumerable.Range(0, PolicyPackageInspector.MaxEntries).ToDictionary(i => $"word/media/x{i}.bin", _ => new byte[] { 1 });
+		var verdict = await Inspect(WithEntryCount(Minimal(extra: extra), 4));
+
+		Assert.Equal("too many entries", verdict.Reason);
+	}
+
+	[Fact]
+	public async Task CT06_R3_a_zip64_eocd_declaring_1001_entries_is_refused_before_the_archive_is_enumerated()
+	{
+		var verdict = await Inspect(WithZip64EntryCount(Minimal(), PolicyPackageInspector.MaxEntries + 1));
+
+		Assert.Equal("too many entries", verdict.Reason);
+	}
+
+	[Fact]
+	public async Task CT06_R3_a_zip64_eocd_with_the_true_count_is_accepted()
+	{
+		Assert.Equal(PolicyPackageVerdict.Accepted, await Inspect(WithZip64EntryCount(Minimal(), 4)));
+	}
+
+	[Fact]
+	public async Task CT06_R3_bytes_without_an_eocd_are_refused_as_not_a_zip()
+	{
+		var package = Minimal();
+		var verdict = await Inspect(package[..^22]);
+
+		Assert.Equal("not a readable ZIP package", verdict.Reason);
 	}
 
 	[Fact]

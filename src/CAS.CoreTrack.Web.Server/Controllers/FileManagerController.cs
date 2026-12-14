@@ -164,7 +164,10 @@ public class FileManagerController(
 	public async Task<ActionResult<ApiResponse>> PurgeFile(int id, CancellationToken ct) =>
 		Ok(await trash.PurgeFileAsync(id, ct));
 
-	/// <summary>BR-FMG-003: purges the files carrying the trashed folder's stamp.</summary>
+	/// <summary>
+	/// BR-FMG-003: removes the disk files of every trashed, unpurged file anywhere below the trashed folder, whatever its
+	/// delete stamp (final review I1), and marks the folder and its sub-folders purged; the rows stay.
+	/// </summary>
 	[HttpDelete("trash/folders/{id:int}")]
 	[HasPermission(FileManagerPermissions.Delete)]
 	public async Task<ActionResult<ApiResponse>> PurgeFolder(int id, CancellationToken ct) =>
