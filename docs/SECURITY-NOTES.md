@@ -484,9 +484,12 @@ with their conditions or owned by a later plan.
   control, custom XML, a paragraph, a math run...), a nested field that starts before the name is complete
   (including a name built by a nested QUOTE), a begin, separate or end inside alternate content or deleted
   text, an unknown `w:fldCharType`, a second separate or instruction text inside the result, a field never
-  closed. `w:dirty` is removed from the fields that stay; `w:updateFields` and `w:mailMerge` are removed from
-  the settings wherever they are. The walk is linear (time-bounded tests). The stored file is not changed (the
-  upload keeps the original).
+  closed. An `mc:AlternateContent` left without any Choice becomes its Fallback's content. The fields that
+  stay lose `w:dirty` and their form-field `w:entryMacro` and `w:exitMacro`; `w:updateFields` and
+  `w:mailMerge` are removed from the settings wherever they are. Every step is linear, the settings cleanup
+  included: each changed parent is rebuilt once (time-bounded tests on 100k paragraphs, 20k fields in one
+  paragraph and 200k + 200k settings elements). The stored file is not changed (the upload keeps the
+  original).
 - **Embedded packages are not inspected inside (accepted residual).** An embedded plain `.xlsx` or `.docx`
   package stays in the copy as uploaded; its own content (for example DDE formulas or external links in an
   embedded workbook) is not inspected. Opening it needs a double-click on the object, and Excel warns before

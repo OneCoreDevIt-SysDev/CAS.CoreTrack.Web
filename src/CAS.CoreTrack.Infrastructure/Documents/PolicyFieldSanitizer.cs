@@ -33,10 +33,13 @@ namespace CAS.CoreTrack.Infrastructure.Documents;
 /// <para><b>Removal.</b> A stripped complex field loses everything from its begin to its separate (or end), its end and
 /// the stray markup it owns; its result stays. A stripped <c>w:fldSimple</c> is replaced by its children without
 /// <c>w:fldData</c>. Runs left empty are dropped. Instruction text outside any field is removed; an end or separate with
-/// no open field is left. <c>w:dirty</c> is removed from the fields that stay. The settings lose <c>w:updateFields</c>
-/// and <c>w:mailMerge</c> wherever they are. Embedded objects and their parts are untouched.</para>
+/// no open field is left. An <c>mc:AlternateContent</c> left without any Choice becomes its Fallback's content (or goes
+/// when it has none). The fields that stay lose <c>w:dirty</c> and their form-field <c>w:entryMacro</c> and
+/// <c>w:exitMacro</c>. The settings lose <c>w:updateFields</c> and <c>w:mailMerge</c> wherever they are. Embedded objects
+/// and their parts are untouched.</para>
 /// <para><b>Linear time.</b> One iterative walk (first child / next sibling, no list indexers); removals are marked as
-/// ranges of the walk order and applied once per parent (remove all children, append the survivors).</para>
+/// ranges of the walk order and applied once per parent (remove all children, append the survivors). The settings and
+/// form-field cleanups rebuild each parent once too.</para>
 /// </summary>
 internal static class PolicyFieldSanitizer
 {
@@ -103,14 +106,23 @@ internal static class PolicyFieldSanitizer
 	{
 		if (part.RootElement is not { } root) return false;
 
-		var doomed = root.Descendants().Where(e => e.NamespaceUri == W && e.LocalName is "updateFields" or "mailMerge").ToList();
+		var doomed = root.Descendants().Where(e => e.NamespaceUri == W && e.LocalName is "updateFields" or "mailMerge")
+			.ToHashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
 		if (doomed.Count == 0) return false;
 
-		// The settings hold a few dozen elements: removing them one by one is fine here.
-		foreach (var element in doomed) element.Remove();
+		// N1: one rebuild per parent (removing them one by one is quadratic on a hostile settings part).
+		var parents = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
+		foreach (var element in doomed)
+			if (element.Parent is { } parent && parents.Add(parent))
+				Rebuild(parent, doomed, NoReplacements);
+
 		root.Save();
 		return true;
 	}
+
+	private static readonly IReadOnlySet<OpenXmlElement> NoElements = new HashSet<OpenXmlElement>();
+	private static readonly IReadOnlyDictionary<OpenXmlElement, OpenXmlElement?> NoReplacements =
+		new Dictionary<OpenXmlElement, OpenXmlElement?>();
 
 	/// <summary>Strips the fields under <paramref name="root"/>; true when anything changed.</summary>
 	internal static bool Sanitize(OpenXmlElement root) => new Pass().Run(root);
@@ -485,7 +497,7 @@ internal static class PolicyFieldSanitizer
 			bool Removable(int i) => i >= 0 && covered[_last[i] + 1] - covered[i] == _last[i] - i + 1;
 
 			var removed = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
-			var unwrapped = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
+			var replaced = new Dictionary<OpenXmlElement, OpenXmlElement?>(ReferenceEqualityComparer.Instance);
 			var parents = new List<OpenXmlElement>();
 			var touched = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
 
@@ -496,77 +508,75 @@ internal static class PolicyFieldSanitizer
 				if (touched.Add(_elements[_parent[i]])) parents.Add(_elements[_parent[i]]);
 			}
 
+			// A stripped w:fldSimple is replaced by its own children.
 			foreach (var i in _unwrap)
 				if (!Removable(i))
-					unwrapped.Add(_elements[i]);
+					replaced[_elements[i]] = _elements[i];
 
-			foreach (var element in unwrapped)
+			foreach (var element in replaced.Keys)
 				if (element.Parent is { } parent && touched.Add(parent))
 					parents.Add(parent);
 
-			var changed = removed.Count > 0 || unwrapped.Count > 0;
+			var changed = removed.Count > 0 || replaced.Count > 0;
 
-			// A parent inside an unwrapped field is rebuilt as part of that field's own parent.
-			var emptied = new List<OpenXmlElement>();
+			// A parent inside a replaced field is rebuilt as part of that field's own parent.
+			var rebuilt = new List<OpenXmlElement>();
 			foreach (var parent in parents)
 			{
-				if (unwrapped.Contains(parent)) continue;
-				Rebuild(parent, removed, unwrapped);
-				if (parent.LocalName == "r" && OnlyProperties(parent)) emptied.Add(parent);
+				if (replaced.ContainsKey(parent)) continue;
+				Rebuild(parent, removed, replaced);
+				rebuilt.Add(parent);
+			}
+
+			// N3: an mc:AlternateContent that lost every Choice becomes its Fallback's content (or goes).
+			var alternates = new Dictionary<OpenXmlElement, OpenXmlElement?>(ReferenceEqualityComparer.Instance);
+			foreach (var parent in rebuilt)
+				if (IsAlternateContent(parent) && parent.Parent is not null && !HasChild(parent, Mc, "Choice"))
+					alternates[parent] = FirstChild(parent, Mc, "Fallback");
+			if (alternates.Count > 0)
+			{
+				var holders = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
+				foreach (var alternate in alternates.Keys)
+					if (alternate.Parent is { } holder && holders.Add(holder))
+					{
+						Rebuild(holder, NoElements, alternates);
+						rebuilt.Add(holder);
+					}
 			}
 
 			// Runs the stripping emptied go, once per parent again.
+			var emptied = rebuilt.Where(p => p.LocalName == "r" && p.Parent is not null && OnlyProperties(p))
+				.ToHashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
 			if (emptied.Count > 0)
 			{
-				var gone = new HashSet<OpenXmlElement>(emptied, ReferenceEqualityComparer.Instance);
 				var holders = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
 				foreach (var run in emptied)
 					if (run.Parent is { } holder && holders.Add(holder))
-						Rebuild(holder, gone, []);
+						Rebuild(holder, emptied, NoReplacements);
 			}
 
-			// I5: the fields that stay are not marked for update.
 			foreach (var i in _markers)
 			{
 				var element = _elements[i];
-				if (Removable(i) || unwrapped.Contains(element) || Attribute(element, "dirty") is null) continue;
-				element.RemoveAttribute("dirty", W);
-				changed = true;
+				if (Removable(i) || replaced.ContainsKey(element)) continue;
+
+				// I5: the fields that stay are not marked for update.
+				if (Attribute(element, "dirty") is not null)
+				{
+					element.RemoveAttribute("dirty", W);
+					changed = true;
+				}
+
+				// N2: nor do their form-field data name a macro to run on entry or exit.
+				if (FirstChild(element, W, "ffData") is { } formData)
+					changed |= RemoveChildren(formData, c => c.NamespaceUri == W && c.LocalName is "entryMacro" or "exitMacro");
 			}
 
 			return changed;
 		}
 
-		/// <summary>The parent's children without the removed ones, unwrapped fields replaced by their content.</summary>
-		private static void Rebuild(OpenXmlElement parent, HashSet<OpenXmlElement> removed, HashSet<OpenXmlElement> unwrapped)
-		{
-			var survivors = new List<OpenXmlElement>();
-			for (var child = parent.FirstChild; child is not null; child = child.NextSibling())
-				Emit(child, survivors, removed, unwrapped);
-
-			parent.RemoveAllChildren();
-			foreach (var survivor in survivors)
-			{
-				// A child of an unwrapped field is still attached to it: detach that field's children first (once).
-				survivor.Parent?.RemoveAllChildren();
-				parent.AppendChild(survivor);
-			}
-		}
-
-		private static void Emit(OpenXmlElement element, List<OpenXmlElement> survivors, HashSet<OpenXmlElement> removed,
-			HashSet<OpenXmlElement> unwrapped)
-		{
-			if (removed.Contains(element)) return;
-			if (!unwrapped.Contains(element))
-			{
-				survivors.Add(element);
-				return;
-			}
-
-			for (var child = element.FirstChild; child is not null; child = child.NextSibling())
-				if (!(child.NamespaceUri == W && child.LocalName == "fldData"))
-					Emit(child, survivors, removed, unwrapped);
-		}
+		private static bool IsAlternateContent(OpenXmlElement element) =>
+			element.NamespaceUri == Mc && element.LocalName == "AlternateContent";
 
 		private static bool OnlyProperties(OpenXmlElement run)
 		{
@@ -574,5 +584,66 @@ internal static class PolicyFieldSanitizer
 				if (child.LocalName != "rPr") return false;
 			return true;
 		}
+	}
+
+	// ---- linear tree edits ----
+
+	private static bool HasChild(OpenXmlElement parent, string ns, string localName) => FirstChild(parent, ns, localName) is not null;
+
+	private static OpenXmlElement? FirstChild(OpenXmlElement parent, string ns, string localName)
+	{
+		for (var child = parent.FirstChild; child is not null; child = child.NextSibling())
+			if (child.NamespaceUri == ns && child.LocalName == localName)
+				return child;
+		return null;
+	}
+
+	/// <summary>Removes the matching children with one rebuild of <paramref name="parent"/>; true when any matched.</summary>
+	private static bool RemoveChildren(OpenXmlElement parent, Func<OpenXmlElement, bool> match)
+	{
+		var doomed = new HashSet<OpenXmlElement>(ReferenceEqualityComparer.Instance);
+		for (var child = parent.FirstChild; child is not null; child = child.NextSibling())
+			if (match(child)) doomed.Add(child);
+		if (doomed.Count == 0) return false;
+		Rebuild(parent, doomed, NoReplacements);
+		return true;
+	}
+
+	/// <summary>
+	/// Rebuilds <paramref name="parent"/>'s children once (C3/N1: never one removal at a time on a long sibling list):
+	/// removed children go; a replaced child is swapped for the children of its replacement source (a stripped
+	/// <c>w:fldSimple</c> for its own children without <c>w:fldData</c>, an <c>mc:AlternateContent</c> for its Fallback's),
+	/// or dropped when the source is null.
+	/// </summary>
+	private static void Rebuild(OpenXmlElement parent, IReadOnlySet<OpenXmlElement> removed,
+		IReadOnlyDictionary<OpenXmlElement, OpenXmlElement?> replaced)
+	{
+		var survivors = new List<OpenXmlElement>();
+		for (var child = parent.FirstChild; child is not null; child = child.NextSibling())
+			Emit(child, survivors, removed, replaced);
+
+		parent.RemoveAllChildren();
+		foreach (var survivor in survivors)
+		{
+			// A child taken from a replacement source is still attached to it: detach that source's children first (once).
+			survivor.Parent?.RemoveAllChildren();
+			parent.AppendChild(survivor);
+		}
+	}
+
+	private static void Emit(OpenXmlElement element, List<OpenXmlElement> survivors, IReadOnlySet<OpenXmlElement> removed,
+		IReadOnlyDictionary<OpenXmlElement, OpenXmlElement?> replaced)
+	{
+		if (removed.Contains(element)) return;
+		if (!replaced.TryGetValue(element, out var source))
+		{
+			survivors.Add(element);
+			return;
+		}
+
+		if (source is null) return;
+		for (var child = source.FirstChild; child is not null; child = child.NextSibling())
+			if (!(child.NamespaceUri == W && child.LocalName == "fldData"))
+				Emit(child, survivors, removed, replaced);
 	}
 }

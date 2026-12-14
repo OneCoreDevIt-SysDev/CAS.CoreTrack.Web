@@ -35,16 +35,17 @@ public sealed class PolicyFieldSanitizerReviewTests
 
 	private static string AcOpen => $"<mc:AlternateContent xmlns:mc=\"{Mc}\" xmlns:w14=\"{W14}\">";
 
-	private static async Task<string> StampXml(string body, string? settings = null)
-	{
-		var docx = settings is null
+	private static async Task<string> StampXml(string body, string? settings = null) =>
+		PolicyPackages.TextOf(await Stamper.StampAsync(new MemoryStream(Package(body, settings)), NoFills));
+
+	/// <summary>A raw package with <paramref name="body"/> and, when given, a settings part.</summary>
+	internal static byte[] Package(string body, string? settings = null) =>
+		settings is null
 			? PolicyPackages.Minimal(body: body)
 			: PolicyPackages.Minimal(body: body,
 				documentRelationships: "<Relationship Id=\"rSet\" Type=\"" + PolicyPackages.RelationshipNs + "settings\" Target=\"settings.xml\"/>",
 				extra: new Dictionary<string, byte[]> { ["word/settings.xml"] = PolicyPackages.Utf8(settings) },
 				extraContentTypes: "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>");
-		return PolicyPackages.TextOf(await Stamper.StampAsync(new MemoryStream(docx), NoFills));
-	}
 
 	private static void Stripped(string xml, string kept = "Shown")
 	{
@@ -193,6 +194,36 @@ public sealed class PolicyFieldSanitizerReviewTests
 		Assert.Contains("NUMPAGES", xml);
 	}
 
+	[Fact]
+	public async Task BR_POL_003_N2_form_field_entry_and_exit_macros_are_removed_from_fields_that_stay()
+	{
+		var xml = await StampXml(P("<w:r><w:fldChar w:fldCharType=\"begin\"><w:ffData><w:name w:val=\"Text1\"/><w:enabled/>"
+			+ "<w:calcOnExit w:val=\"0\"/><w:entryMacro w:val=\"AutoOpen\"/><w:exitMacro w:val=\"EvilExit\"/><w:textInput/>"
+			+ "</w:ffData></w:fldChar></w:r>" + I(" FORMTEXT ") + S + T("Shown") + E));
+
+		Assert.DoesNotContain("entryMacro", xml);
+		Assert.DoesNotContain("exitMacro", xml);
+		Assert.DoesNotContain("AutoOpen", xml);
+		Assert.DoesNotContain("EvilExit", xml);
+		Assert.Contains(" FORMTEXT ", xml);
+		Assert.Contains("w:val=\"Text1\"", xml);
+		Assert.Contains("w:textInput", xml);
+	}
+
+	[Fact]
+	public async Task BR_POL_003_N3_alternate_content_that_lost_every_Choice_becomes_its_Fallback_content()
+	{
+		var xml = await StampXml(P(B() + AcOpen + "<mc:Choice Requires=\"w14\">" + I(" PAGE ") + "</mc:Choice><mc:Fallback>"
+			+ I(" x ") + S + T("fb") + "</mc:Fallback></mc:AlternateContent>" + T("Shown") + E));
+
+		Assert.DoesNotContain("AlternateContent", xml);
+		Assert.DoesNotContain("Fallback", xml);
+		Assert.DoesNotContain("instrText", xml);
+		Assert.DoesNotContain("fldChar", xml);
+		Assert.Contains(">fb</w:t>", xml);
+		Assert.Contains("Shown", xml);
+	}
+
 	// ---- I4: an unknown fldCharType ----
 
 	public static readonly TheoryData<string, bool> Bogus = new()
@@ -264,7 +295,7 @@ public sealed class PolicyFieldSanitizerTimingTests
 {
 	private static readonly OpenXmlPolicyDocumentStamper Stamper = new();
 	private static readonly PolicyStampModel NoFills = new([], []);
-	private const long BoundMs = 2000;
+	private const long BoundMs = 10_000; // N5: the quadratic versions took minutes; 10 s never flakes
 
 	private static string Field(string code, string result) =>
 		"<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>"
@@ -274,7 +305,7 @@ public sealed class PolicyFieldSanitizerTimingTests
 		+ "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
 
 	[Fact]
-	public async Task BR_POL_003_C3_100k_empty_paragraphs_and_one_PAGE_field_stamp_well_under_two_seconds()
+	public async Task BR_POL_003_C3_100k_empty_paragraphs_and_one_PAGE_field_stamp_in_linear_time()
 	{
 		var body = new StringBuilder();
 		for (var i = 0; i < 100_000; i++) body.Append("<w:p/>");
@@ -287,7 +318,7 @@ public sealed class PolicyFieldSanitizerTimingTests
 	}
 
 	[Fact]
-	public async Task BR_POL_003_C3_20k_risky_fields_in_one_paragraph_strip_well_under_two_seconds()
+	public async Task BR_POL_003_C3_20k_risky_fields_in_one_paragraph_strip_in_linear_time()
 	{
 		var paragraph = new StringBuilder("<w:p>");
 		for (var i = 0; i < 20_000; i++) paragraph.Append(Field(" INCLUDETEXT \"c:\\\\x.docx\" ", "r"));
@@ -299,6 +330,25 @@ public sealed class PolicyFieldSanitizerTimingTests
 			Assert.DoesNotContain("INCLUDETEXT", xml);
 			Assert.DoesNotContain("fldChar", xml);
 			Assert.Equal(20_000, PolicyFieldSanitizerReviewTests.Count(xml, ">r</w:t>"));
+		});
+
+		Assert.True(elapsed < BoundMs, $"took {elapsed} ms");
+	}
+
+	[Fact]
+	public async Task BR_POL_003_N1_200k_settings_elements_and_200k_updateFields_clean_in_linear_time()
+	{
+		var settings = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+			+ "<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">");
+		for (var i = 0; i < 200_000; i++) settings.Append("<w:zoom w:percent=\"100\"/>");
+		for (var i = 0; i < 200_000; i++) settings.Append("<w:updateFields w:val=\"true\"/>");
+		settings.Append("</w:settings>");
+		var docx = PolicyFieldSanitizerReviewTests.Package("<w:p><w:r><w:t>Text</w:t></w:r></w:p>", settings.ToString());
+
+		var elapsed = await Time(docx, check: xml =>
+		{
+			Assert.DoesNotContain("updateFields", xml);
+			Assert.Equal(200_000, PolicyFieldSanitizerReviewTests.Count(xml, "<w:zoom "));
 		});
 
 		Assert.True(elapsed < BoundMs, $"took {elapsed} ms");

@@ -407,8 +407,10 @@ text; any other unique violation stays the generic 409 (`BR_POL_004_add_employee
 - Field codes in every preview and download pass an allowlist that fails closed (`PolicyFieldSanitizer`): PAGE,
   DATE, TOC, HYPERLINK, MERGEFIELD and the other listed fields stay; every other field (INCLUDETEXT, LINK, DDE,
   DDEAUTO, MACROBUTTON, EMBED, unknown...) and any field that cannot be judged is removed keeping its displayed
-  text; `w:updateFields`, `w:mailMerge` and `w:dirty` go. The stored file keeps everything (ISS-012, open
-  question (as) answered 2026-12-15; the list is in `docs/SECURITY-NOTES.md`).
+  text; `w:updateFields`, `w:mailMerge`, `w:dirty` and form-field entry/exit macros go. The stored file keeps
+  everything (ISS-012, open question (as) answered 2026-12-15; the list is in `docs/SECURITY-NOTES.md`).
+- A comments or glossary part with the wrong root element now answers 409 "This document cannot be displayed."
+  on preview and download (the sanitizer reads those parts; Word never writes such a file).
 - Preview and download open the stored file twice (inspect, then stamp); both opens are bounded by the 50
   MiB cap.
 - A re-signed signature saves the old row first so the unique index never sees two actives.
