@@ -49,21 +49,21 @@ public sealed class PolicyRequiredSetTests : PolicyTestBase
 	}
 
 	[Fact]
-	public async Task BR_POL_004_business_unit_row_needs_department_and_team()
+	public async Task BR_POL_004_business_unit_row_requires_its_roster_members()
 	{
-		var id = await CreateIdAsync(ToBusinessUnits(AlphaTeam));
+		var id = await CreateIdAsync(ToBusinessUnits(RosterAlpha));
 
-		// Team 100 of department 19: TlA, Agent10, Agent11; Dl19 and Stl (team 300) are not required.
-		Assert.Equal([TlA, Agent10, Agent11], (await EmployeesAsync(id)).Keys.Order());
+		// ISS-010: roster team 500 holds Agent10 and Agent11; TlA (HRIS team 100), Dl19 and Stl are not on it.
+		Assert.Equal([Agent10, Agent11], (await EmployeesAsync(id)).Keys.Order());
 		Assert.Equal(PolicyAssignmentLevels.BusinessUnit, (await RowAsync(id)).AssignmentLevel);
-		Assert.Equal(1, Pol.Count("DocumentPermissions", $"DocumentId = {id} AND DepartmentId = 19 AND TeamId = 100 AND EmployeeId IS NULL"));
+		Assert.Equal(1, Pol.Count("DocumentPermissions", $"DocumentId = {id} AND DepartmentId = 19 AND TeamId = 500 AND EmployeeId IS NULL"));
 	}
 
 	[Fact]
 	public async Task BR_POL_004_specifically_assigned_transferee_stays_required()
 	{
 		var id = await CreateIdAsync(ToEmployees(Agent10));
-		Assert.Equal(1, Pol.Count("DocumentPermissions", $"DocumentId = {id} AND DepartmentId = 19 AND TeamId = 100 AND EmployeeId = {Agent10}"));
+		Assert.Equal(1, Pol.Count("DocumentPermissions", $"DocumentId = {id} AND DepartmentId = 19 AND TeamId = 500 AND EmployeeId = {Agent10}"));
 
 		Pol.Transfer(Agent10, Department7, BravoTeam);
 
@@ -74,17 +74,17 @@ public sealed class PolicyRequiredSetTests : PolicyTestBase
 	[Fact]
 	public async Task BR_POL_004_progress_ignores_acknowledgements_by_employees_no_longer_required()
 	{
-		var id = await CreateIdAsync(ToBusinessUnits(AlphaTeam));
+		var id = await CreateIdAsync(ToBusinessUnits(RosterAlpha));
 		await AcknowledgeAsync(Agent10, id);
 		await AcknowledgeAsync(Agent11, id);
 
-		Pol.Transfer(Agent10, Department7, BravoTeam);
+		Pol.MoveOnRoster(Agent10, RosterBravo); // ISS-010: Agent10 leaves roster team 500
 
 		var summary = await SummaryAsync(Admin, id);
-		// Listed as Acknowledged, never counted: required TlA + Agent11, one of them acknowledged.
+		// Listed as Acknowledged, never counted: required Agent11 only, acknowledged (2 of 2 if it counted).
 		var left = summary.Employees.Single(e => e.EmployeeId == Agent10);
 		Assert.Equal((PolicyStatuses.Acknowledged, false), (left.Status, left.IsRequired));
-		Assert.Equal((2, 1, 1, 50), (summary.Required, summary.Acknowledged, summary.Pending, summary.Progress));
+		Assert.Equal((1, 1, 0, 100), (summary.Required, summary.Acknowledged, summary.Pending, summary.Progress));
 	}
 
 	[Fact]

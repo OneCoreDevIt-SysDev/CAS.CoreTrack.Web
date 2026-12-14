@@ -1,10 +1,12 @@
+using CAS.CoreTrack.Application.Common.Access;
 using CAS.CoreTrack.Application.Common.Models;
 using CAS.CoreTrack.Application.Features.Policies;
-using CAS.CoreTrack.Application.Features.Scorecards;
+using CAS.CoreTrack.Application.Features.Shared.Roster;
 using CAS.CoreTrack.Web.Server.Authorization;
 using CAS.CoreTrack.Web.Server.Extensions;
 using CAS.CoreTrack.Web.Server.Filters;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace CAS.CoreTrack.Web.Server.Controllers;
 
@@ -18,7 +20,7 @@ public class PoliciesController(
 	IPolicyService service,
 	IPolicySignatureService signatures,
 	IPolicyDocumentService documents,
-	IScorecardDropdownService dropdowns) : ApiControllerBase
+	IRosterPickerService pickers) : ApiControllerBase
 {
 	/// <summary>
 	/// BR-POL-003: one .docx of at most 10 MB (10,485,760 bytes, the PolicyDocument purpose default) plus the form
@@ -144,23 +146,25 @@ public class PoliciesController(
 		return File(file.Content, PolicyFile.ContentType, file.FileName);
 	}
 
-	// The publish pickers: the Scorecard's scoped pickers (one picker implementation, as Coaching and PIP reuse them),
-	// under policy.create. A Department Lead's lists are their own department (ruling R2).
+	// ISS-010 (ADR 0011 decision 8, BR-ACC-010): the publish pickers come from the Team Roster, as the record modules',
+	// scoped by ScopePolicies.Policy (no senior-staff overlay; never the caller), under policy.create. A Department
+	// Lead's lists are the roster teams holding someone from their department (ruling R2). Business Unit ids are
+	// app.RosterTeams ids, the ids Create's BusinessUnitIds takes.
 
 	[HttpGet("dropdowns/departments")]
 	[HasPermission(PolicyPermissions.Create)]
 	public async Task<ActionResult<ApiResponse<List<DropDownDto>>>> GetDepartments(CancellationToken ct) =>
-		Ok(await dropdowns.GetDepartmentsAsync(ct));
+		Ok(await pickers.GetDepartmentsAsync(ScopePolicies.Policy, ct));
 
 	[HttpGet("dropdowns/business-units")]
 	[HasPermission(PolicyPermissions.Create)]
 	public async Task<ActionResult<ApiResponse<List<DropDownDto>>>> GetBusinessUnits(
 		[FromQuery] int departmentId, CancellationToken ct) =>
-		Ok(await dropdowns.GetBusinessUnitsAsync(departmentId, ct));
+		Ok(await pickers.GetBusinessUnitsAsync(ScopePolicies.Policy, departmentId, ct));
 
 	[HttpGet("dropdowns/employees")]
 	[HasPermission(PolicyPermissions.Create)]
 	public async Task<ActionResult<ApiResponse<List<DropDownDto>>>> GetEmployees(
-		[FromQuery] int departmentId, [FromQuery] int? businessUnitId, CancellationToken ct) =>
-		Ok(await dropdowns.GetEmployeesAsync(departmentId, businessUnitId, ct));
+		[FromQuery] int departmentId, [FromQuery, BindRequired] int businessUnitId, CancellationToken ct) =>
+		Ok(await pickers.GetEmployeesAsync(ScopePolicies.Policy, departmentId, businessUnitId, ct));
 }

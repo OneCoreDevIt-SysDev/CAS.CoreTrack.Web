@@ -46,6 +46,9 @@ record modules (BR-ACC-010):
    storing the HRIS department they store today (BR-PEV-011 depends on it).
 8. **Policies keeps HRIS teams until its own phase.** `pol.DocumentPermissions.TeamId` holds HRIS
    team ids, migrated ones included. Moving it needs a data conversion and is planned separately.
+   *Closed 2026-12-15 (ISS-010, Ralph):* existing HRIS-team targets are frozen into specific-employee
+   targets (the team's active members at conversion), and from then on `TeamId` holds `app.RosterTeams`
+   ids. See "Implemented".
 
 Plan: `docs/superpowers/plans/2026-12-09-iss-001-roster-pickers.md`.
 
@@ -75,4 +78,15 @@ Plan: `docs/superpowers/plans/2026-12-09-iss-001-roster-pickers.md`.
 Commits `7618c8b..d835dd1` on branch `fix/iss-001-roster-pickers` (Phase 0 coverage counts, the roster
 picker service, the roster-membership gate BR-ACC-010, the five modules' pickers and filters, the OVR
 amendment of BR-OVR-002, and the client cascades). The live check on dev (.4) passed: see the ISS-001 section
-of `docs/RUNTIME-ACCEPTANCE.md`. Decision 8 (Policies) is still open work for a later phase.
+of `docs/RUNTIME-ACCEPTANCE.md`.
+
+Decision 8 (Policies) was implemented on branch `fix/iss-010-policies-roster` (ISS-010, plan
+`docs/superpowers/plans/2026-12-15-iss-010-iss-012-policies.md` Part A): the Policies pickers call
+`IRosterPickerService` with `ScopePolicies.Policy` (`businessUnitId` required on the employees picker); a
+Business Unit target is an active roster team the caller's picker offers, stored with the roster team's
+department; a Business Unit row requires the HRIS-active employees with an active roster row on that active
+team (membership only); an employee row stores the HRIS department and the current roster team (or none);
+badges and the summary's Business Unit name roster teams. Policies does not apply decision 5: a policy is not
+a record about the employee. `IScorecardDropdownService` was deleted. The data conversion is
+`references/database/Manual/pol_align_2_TeamTargetsToEmployees.sql` (Part B), which must run on a database
+before the new code is tested there.

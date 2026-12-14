@@ -134,4 +134,21 @@ public sealed class RosterPickerServiceTests : IDisposable
 	{
 		Assert.Empty(await Departments(Hr));
 	}
+
+	[Fact]
+	public async Task Offered_business_units_are_the_ones_the_picker_offers_under_any_department()
+	{
+		// ISS-010: the server-side check of a submitted Business Unit (Policies create).
+		const int noDept = 700;
+		_db.RosterTeam(noDept, "NoDept", null);
+		_db.Roster(Agent20, noDept, null);
+		int[] asked = [RosterAlpha, RosterBravo, noDept, AlphaTeam, BravoTeam];
+
+		Task<IReadOnlySet<int>> Offered(int caller, params string[] codes) =>
+			Pickers(caller, codes, s => s.OfferedBusinessUnitIdsAsync(Policy, asked));
+
+		Assert.Equal(new[] { RosterAlpha, RosterBravo }, (await Offered(Admin, AccessTypeCodes.Admin)).Order());
+		Assert.Equal(new[] { RosterAlpha }, (await Offered(TlA)).Order());   // their own team only; HRIS ids never
+		Assert.Empty(await Offered(Hr));
+	}
 }

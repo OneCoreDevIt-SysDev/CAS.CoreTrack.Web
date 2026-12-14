@@ -5,7 +5,9 @@ using System.Text.Encodings.Web;
 using CAS.CoreTrack.Application.Common.Files;
 using CAS.CoreTrack.Application.Common.Interfaces;
 using CAS.CoreTrack.Application.Common.Models;
+using CAS.CoreTrack.Application.Common.Access;
 using CAS.CoreTrack.Application.Features.Policies;
+using CAS.CoreTrack.Application.Features.Shared.Roster;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -31,7 +33,45 @@ public sealed class PolicyHttpContractTests : IClassFixture<PolicyHttpContractTe
 	{
 		_app = app;
 		_app.Service.ClearReceivedCalls();
+		_app.Pickers.ClearReceivedCalls();
 		_app.Granted = null;
+	}
+
+	// ---- ISS-010 / BR-ACC-010: the pickers are the Team Roster's, under the Policies scope ------------
+
+	private void PickersAnswerEmpty()
+	{
+		var empty = ApiResponses.Ok(new List<DropDownDto>());
+		_app.Pickers.GetDepartmentsAsync(Arg.Any<ScopePolicy>(), Arg.Any<CancellationToken>()).Returns(empty);
+		_app.Pickers.GetBusinessUnitsAsync(Arg.Any<ScopePolicy>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(empty);
+		_app.Pickers.GetEmployeesAsync(Arg.Any<ScopePolicy>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(empty);
+	}
+
+	[Fact]
+	public async Task BR_ACC_010_policy_pickers_call_the_roster_pickers_with_the_policy_scope()
+	{
+		PickersAnswerEmpty();
+
+		Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Get, "/api/policies/dropdowns/departments")).StatusCode);
+		Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Get, "/api/policies/dropdowns/business-units?departmentId=19")).StatusCode);
+		Assert.Equal(HttpStatusCode.OK,
+			(await SendAsync(HttpMethod.Get, "/api/policies/dropdowns/employees?departmentId=19&businessUnitId=500")).StatusCode);
+
+		await _app.Pickers.Received(1).GetDepartmentsAsync(ScopePolicies.Policy, Arg.Any<CancellationToken>());
+		await _app.Pickers.Received(1).GetBusinessUnitsAsync(ScopePolicies.Policy, 19, Arg.Any<CancellationToken>());
+		await _app.Pickers.Received(1).GetEmployeesAsync(ScopePolicies.Policy, 19, 500, Arg.Any<CancellationToken>());
+	}
+
+	[Fact]
+	public async Task BR_ACC_010_policy_employees_picker_without_a_business_unit_is_400()
+	{
+		PickersAnswerEmpty();
+
+		using var response = await SendAsync(HttpMethod.Get, "/api/policies/dropdowns/employees?departmentId=19");
+
+		Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+		Assert.Contains("businessUnitId", await response.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+		await _app.Pickers.DidNotReceiveWithAnyArgs().GetEmployeesAsync(default!, default, default, default);
 	}
 
 	private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? content = null)
@@ -140,6 +180,8 @@ public sealed class PolicyHttpContractTests : IClassFixture<PolicyHttpContractTe
 
 		public IPolicyDocumentService Documents { get; } = Substitute.For<IPolicyDocumentService>();
 
+		public IRosterPickerService Pickers { get; } = Substitute.For<IRosterPickerService>();
+
 		/// <summary>Null = every permission.</summary>
 		public string[]? Granted { get; set; }
 
@@ -162,6 +204,8 @@ public sealed class PolicyHttpContractTests : IClassFixture<PolicyHttpContractTe
 				services.AddScoped(_ => Service);
 				services.RemoveAll<IPolicyDocumentService>();
 				services.AddScoped(_ => Documents);
+				services.RemoveAll<IRosterPickerService>();
+				services.AddScoped(_ => Pickers);
 
 				services.AddAuthentication(TestAuth.SchemeName)
 					.AddScheme<AuthenticationSchemeOptions, TestAuth>(TestAuth.SchemeName, _ => { });

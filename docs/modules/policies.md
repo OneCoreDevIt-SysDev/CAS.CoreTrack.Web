@@ -89,6 +89,10 @@ New in CoreTrack:
   Home does not count it as awaiting (BR-POL-005, BR-ACC-007).
 - A Department Lead's reach on a document that covers several departments is narrowed to the DL's
   own department (BR-POL-001; open question (ar)).
+- A Business Unit is a Team Roster team, as in the record modules (ISS-010, ADR 0011 decision 8, BR-ACC-010):
+  the pickers, the targets, who a Business Unit document requires (roster membership), the badges and the
+  summary's Business Unit. The old portal used HRIS teams; its team targets are frozen into specific-employee
+  targets by `Manual/pol_align_2_TeamTargetsToEmployees.sql` (Ralph, 2026-12-15).
 
 ## Main entities
 
@@ -99,7 +103,12 @@ Schema `pol` (`references/database/Sql/Policy_Schema.sql`, DESIGN NOTES at its t
   file is not copied yet) through the align script `Manual/pol_align_1_StoredFileName.sql`, which
   Ralph runs (ADR 0008).
 - `pol.DocumentPermissions`: the assignment rows (department; department and team; department, team
-  and employee). The audience is these rows read against today's employees (BR-POL-004).
+  and employee). The audience is these rows read against today's employees (BR-POL-004). `TeamId` is a
+  Team Roster team (`app.RosterTeams.TeamId`, ISS-010, ADR 0011 decision 8), never an HRIS team: on a
+  Business Unit row it is the target and `DepartmentId` is the roster team's department; on an employee
+  row it records the employee's roster team at the time (NULL when unrostered) and `DepartmentId` their
+  HRIS department. Rows written before ISS-010 held HRIS team ids; `Manual/pol_align_2_TeamTargetsToEmployees.sql`
+  freezes those Business Unit targets into employee rows (see Known gotchas).
 - `pol.Acknowledgments`: one row per employee per document, with the signature image and time;
   unique on (document, employee) (`UQ_Acknowledgments_Document_Employee`).
 - `pol.ManagementRoles`: the signer roles (display name, `TemplatePlaceholder`, display order,
@@ -109,7 +118,8 @@ Schema `pol` (`references/database/Sql/Policy_Schema.sql`, DESIGN NOTES at its t
   (`UX_ManagementSignatures_Document_Role_Active`), older ones soft-deleted.
 - `pol.EmployeeAdminSignatures`: the per-employee copy signature, one active per document and
   employee (`UX_EmployeeAdminSignatures_Document_Employee_Active`).
-- Employee, department and team names come from the HRIS directory views, read only.
+- Employee and department names come from the HRIS directory views; Business Unit names, and the
+  employees on a Business Unit, from the Team Roster (`app.RosterTeams`, `app.EmployeeRosters`); all read only.
 
 ## Lifecycle
 
@@ -185,10 +195,20 @@ The values below are examples; the access-type codes are the stable codes, never
   `BR_POL_003_manager_downloads_an_acknowledged_employees_copy_only`).
 - BR-POL-002: Given a create with `DepartmentIds [5]` and `EmployeeIds [101]`, then it is refused (400);
   given none of the three lists, then 400.
-- BR-POL-002: Given `BusinessUnitIds [12]` where team 12 belongs to department 5, then one row is
-  written (5, 12, none).
-- BR-POL-002: Given `EmployeeIds [101]` where employee 101 is in department 5, team 12, then one row
-  is written (5, 12, 101); given employee 101 has no department, then 400.
+- BR-POL-002: Given `BusinessUnitIds [500]` where roster team 500 belongs to department 5, then one row is
+  written (5, 500, none), whatever the HRIS departments of its members
+  (`BR_POL_002_business_unit_target_stores_the_roster_team`,
+  `BR_POL_002_business_unit_row_takes_the_roster_teams_department`). Given an HRIS team id, an inactive
+  roster team, a roster team with no department, or one the caller's Business Unit picker does not offer
+  (nobody on it in the caller's reach), then 400 "One or more business units are not valid. Choose them from
+  the list."; given a DL and a roster team of another department, then 400 "You can publish only to business
+  units of your own department." (`BR_POL_002_business_unit_must_be_an_active_roster_team_offered_to_the_caller`).
+- BR-POL-002: Given `EmployeeIds [101]` where employee 101 is in HRIS department 5 and on roster team 500,
+  then one row is written (5, 500, 101); given 101 is on no roster team, then (5, none, 101), never their HRIS
+  team; with two active roster rows the most recently updated wins
+  (`BR_POL_002_employee_row_stores_the_current_roster_team_or_null`,
+  `BR_POL_002_employee_row_takes_the_most_recently_updated_active_roster_row`); given employee 101 has no
+  department, then 400.
 - BR-POL-002: Given `DepartmentIds [5, 5]`, then one row is written.
 - BR-POL-002: Given a department document to which employee 101 is later added, then its label is
   still "Department"; a team document is "Business Unit"; an employee-only document is "Specific
@@ -229,9 +249,19 @@ The values below are examples; the access-type codes are the stable codes, never
   A acknowledged, then required is 2, acknowledged 1, pending 1, progress 50.
 - BR-POL-004: Given a new active employee D in department 5, then D appears as Pending and progress
   becomes 33 (1 of 3); given B becomes inactive, then B drops out.
-- BR-POL-004: Given a business-unit row (5, team 12), then an employee of department 5 in team 13 is
-  not required; given an employee row for 101 and 101 transfers to department 7, then 101 is still
-  required.
+- BR-POL-004: Given a business-unit row for roster team 500, then the HRIS-active employees with an active
+  roster row on 500 are required (while 500 is active), and nobody else: not the members of an HRIS team,
+  whatever its id; an HRIS transfer does not move a member out; an employee moved to roster team 600 leaves
+  the 500 document and joins a 600 one (`BR_POL_004_business_unit_row_requires_the_roster_members_not_the_hris_team`,
+  `BR_POL_004_moving_on_the_roster_moves_the_employee_between_business_unit_documents`). Given an employee
+  row for 101 and 101 transfers to department 7, then 101 is still required.
+- BR-POL-004: Given Add Employees with an employee who has no roster row, then they are added (employee row
+  with no team); BR-ACC-010's 409 does not apply to Policies
+  (`BR_POL_004_add_employees_needs_no_roster_row_and_stores_the_roster_team`).
+- BR-POL-002 / BR-ACC-010: Given a Business Unit document, then its badge is the roster team's name (an id that
+  is no roster team shows "Business Unit {id}"); the summary's Business Unit per employee is their current
+  roster team, blank when unrostered (`BR_POL_002_business_unit_label_names_the_roster_team`,
+  `BR_ACC_010_summary_business_unit_is_the_current_roster_team`).
 - BR-POL-004: Given an employee who acknowledged and then left the audience, then the summary lists
   them as Acknowledged but the progress counts only required employees.
 - BR-POL-004: Given Add Employees `[101, 102, 103, 104, 105]` where 101 is unknown, 102 already
@@ -339,9 +369,9 @@ mine, detail, preview and download are `no-store`.
 | DELETE | `{id}` | `policy.delete` | Soft delete. 200, 404, 409 ("This document also covers other departments. Ask an administrator.") |
 | GET | `{id}/preview` | `policy.view` or `policy.acknowledge` (`[HasAnyPermission]`) | The stamped `.docx`: a manager gets the template with the employee signature blank, an assignee their own copy. Attachment, nosniff. 200, 403, 404, 409 (migrated file missing; "This document cannot be displayed.") |
 | GET | `{id}/download?employeeId=` | `policy.view` or `policy.acknowledge` (`[HasAnyPermission]`) | An employee's stamped copy; `employeeId` omitted = my own. A manager only for an acknowledged employee. 200, 403, 404 (also a DL's out-of-reach employee), 409 (not acknowledged; the two file texts) |
-| GET | `dropdowns/departments` | `policy.create` | Scoped picker (the Scorecard's). 200 |
-| GET | `dropdowns/business-units?departmentId=` | `policy.create` | Scoped picker. 200 |
-| GET | `dropdowns/employees?departmentId=&businessUnitId=` | `policy.create` | Scoped picker. 200 |
+| GET | `dropdowns/departments` | `policy.create` | Team Roster picker (`IRosterPickerService`, `ScopePolicies.Policy`, BR-ACC-010): the departments of the roster teams holding someone the caller reaches, never the caller. 200 |
+| GET | `dropdowns/business-units?departmentId=` | `policy.create` | The active roster teams of that department holding someone the caller reaches; ids are `app.RosterTeams` ids, the ids `BusinessUnitIds` takes. `departmentId` missing binds 0 (empty list), as in the record modules. 200 |
+| GET | `dropdowns/employees?departmentId=&businessUnitId=` | `policy.create` | The roster members of that team the caller reaches, HRIS-active, never the caller. `businessUnitId` is required (400 when missing or not an integer). 200, 400 |
 
 Add Employees skip reasons, checked in this order: `not_found` (unknown id or no department),
 `outside_department` (callers without All reach only; before anything that describes the employee, ISS-006),
@@ -367,7 +397,11 @@ text; any other unique violation stays the generic 409 (`BR_POL_004_add_employee
   50,000,000. No Microsoft Graph, no cached files.
 - Client: `docx-preview` 0.4.1 (Apache-2.0; keep its licence notice in the bundle) renders the stamped
   file in a sandboxed frame (`docs/SECURITY-NOTES.md`).
-- Shared dropdowns: `IScorecardDropdownService`, reused under `policy.create` (as Coaching and PIP).
+- Team Roster (ISS-010, ADR 0011): the pickers are `IRosterPickerService` with `ScopePolicies.Policy`, under
+  `policy.create` (as the record modules, with their own scope); create checks a Business Unit with
+  `IRosterPickerService.OfferedBusinessUnitIdsAsync`; the required set, labels, summary Business Unit and
+  employee rows read `app.RosterTeams` / `app.EmployeeRosters` (`RosterTeamNames`). `IScorecardDropdownService`
+  (HRIS teams) is gone.
 - Signatures: the shared signature validation and Saved Signatures; directory views for employees,
   departments and teams (read only).
 - Portal Home (`docs/modules/dashboard.md`): `PolicyAwaitingSource` (BR-ACC-007; assigned, unacknowledged
@@ -384,6 +418,14 @@ text; any other unique violation stays the generic 409 (`BR_POL_004_add_employee
   (without it every `pol` query fails on the missing `StoredFileName` column), then
   `references/database/Sql/App_Menus_And_Grants.sql` twice; the second run reports 0/0/0/0. `Files:Root`
   must be set.
+- Step 0 too, since ISS-010: run `references/database/Manual/pol_align_2_TeamTargetsToEmployees.sql` on the
+  database before testing (on .4 first). Business Unit rows written before ISS-010 hold HRIS team ids; the
+  code now reads `TeamId` as a roster team, so until the script freezes them into employee rows those
+  documents require the members of whatever roster team happens to share the number (or nobody), and their
+  badge shows that roster team's name or "Business Unit {id}". The script is re-runnable (a marker says it
+  has run).
+- Policies does not apply BR-ACC-010's roster gate: an unrostered employee can be targeted by id and added
+  later (their row has no team), but appears in no Business Unit and is never offered by the pickers.
 - A login with no HRIS employee id gets 403 on create and 409 on signing (management and copy). A login
   with an HRIS id but no user id gets the "no CoreTrack user account" 409.
 - Migrated documents answer 409 "not available yet (migrated)" on preview, download and acknowledge until
@@ -397,9 +439,11 @@ text; any other unique violation stays the generic 409 (`BR_POL_004_add_employee
   My Records.
 - HR edge (open questions (d), (am)): HR holds no `policy.*` grant, yet an HR employee can sit in a
   required set, and Home may show an awaiting count the HR user cannot act on.
-- The publish pickers are narrower than the API: operations employees only, the senior-staff overlay
-  applies and the caller is never offered (create itself accepts the full directory). An Admin cannot pick
-  themselves or an OM peer (open question (au)).
+- The publish pickers are the Team Roster's (ISS-010): only rostered employees active in HRIS, in the caller's
+  `ScopePolicies.Policy` reach (no senior-staff overlay), and the caller is never offered, nor a team whose only
+  reachable member is the caller. Create checks a Business Unit against the same picker, but Specific Employees
+  still accepts any active HRIS employee by id, rostered or not. An Admin cannot pick themselves (open question
+  (au)).
 - The summary is unpaged (department audiences are hundreds at most).
 - A Department Lead's narrowing uses employees' CURRENT department: an acknowledger who moved out of the
   DL's department disappears from the DL's summary and copies; an Admin still sees them. "Whole document in
@@ -424,5 +468,5 @@ Lettered, in `docs/BUSINESS-RULES.md`:
 - (aq) Default signer when roles are added later.
 - (ar) A Department Lead's reach on a document that covers several departments is narrowed (ruled).
 - (as) Field codes in the document text are not stripped.
-- (au) Admins cannot pick themselves or OM peers in the publish pickers.
+- (au) Admins cannot pick themselves in the publish pickers (since ISS-010 OM peers on the roster can be picked).
 - Related: (d) HR-only My Records; (at) is in `file-manager.md`.

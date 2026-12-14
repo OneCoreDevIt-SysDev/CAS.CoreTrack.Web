@@ -3,6 +3,8 @@ using CAS.CoreTrack.Application.Common.Exceptions;
 using CAS.CoreTrack.Application.Common.Files;
 using CAS.CoreTrack.Application.Common.Interfaces;
 using CAS.CoreTrack.Application.Common.Models;
+using CAS.CoreTrack.Application.Features.Shared.Roster;
+using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.App;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Pol;
 using Microsoft.Extensions.Logging;
 
@@ -33,6 +35,7 @@ public sealed class PolicyService(
 	IFileReader fileReader,
 	IPolicyDocumentInspector inspector,
 	IRecordScope scope,
+	IRosterPickerService pickers,
 	IDateTimeProvider clock,
 	ILogger<PolicyService> logger) : IPolicyService
 {
@@ -96,6 +99,9 @@ public sealed class PolicyService(
 			.Concat(copies.Values.Select(c => c.SignedByEmployeeId).OfType<int>()), ct);
 		string? NameOf(string? snapshot, int? employeeId) =>
 			snapshot ?? (employeeId is { } e ? people.GetValueOrDefault(e)?.FullName : null);
+		// ISS-010 / ADR 0011 section 6: the Business Unit shown is the employee's current roster team (none: blank).
+		var businessUnits = await RosterTeamNames.CurrentTeamNamesAsync(unitOfWork, executor,
+			required.Union(acknowledgements.Keys).ToList(), ct);
 
 		var canSign = await currentUser.HasPermissionAsync(PolicyPermissions.Sign, ct);
 		// Final fix wave M2: the document-level signature needs the whole document in a Department Lead's department.
@@ -110,7 +116,7 @@ public sealed class PolicyService(
 				EmployeeId = employeeId,
 				EmployeeName = person?.FullName,
 				DepartmentName = person?.DepartmentName,
-				BusinessUnit = person?.TeamName,
+				BusinessUnit = businessUnits.GetValueOrDefault(employeeId),
 				Status = acknowledged ? PolicyStatuses.Acknowledged : PolicyStatuses.Pending,
 				AcknowledgedAt = acknowledged ? at : null,
 				IsRequired = required.Contains(employeeId),
@@ -307,6 +313,9 @@ public sealed class PolicyService(
 		var required = (await executor.ToListAsync(_reader.RequiredPairs()
 			.Where(p => p.DocumentId == id && ids.Contains(p.EmployeeId)).Select(p => p.EmployeeId), ct)).ToHashSet();
 		var ownDepartment = caller.ManagesAll ? null : caller.ManagedDepartmentId;
+		// ISS-010: the row records the current roster team when there is one. No roster row is required: a policy is not
+		// a record about the employee, so BR-ACC-010's 409 does not apply.
+		var rosterTeams = await RosterTeamNames.CurrentTeamsAsync(unitOfWork, executor, ids, ct);
 
 		var added = new List<int>();
 		var skipped = new List<PolicySkippedEmployeeDto>();
@@ -331,10 +340,11 @@ public sealed class PolicyService(
 				continue;
 			}
 
-			// Ruling R3's employee row: the employee's current department and team.
+			// Ruling R3's employee row: the employee's current HRIS department and current roster team (ISS-010), or none.
 			await unitOfWork.Repository<PolicyDocumentPermission>().AddAsync(new PolicyDocumentPermission
 			{
-				DocumentId = id, DepartmentId = person!.DepartmentId!.Value, TeamId = person.TeamId, EmployeeId = employeeId, CreatedAt = now
+				DocumentId = id, DepartmentId = person!.DepartmentId!.Value, TeamId = rosterTeams.GetValueOrDefault(employeeId)?.TeamId,
+				EmployeeId = employeeId, CreatedAt = now
 			}, ct);
 			added.Add(employeeId);
 		}
@@ -415,7 +425,8 @@ public sealed class PolicyService(
 	/// <summary>
 	/// BR-POL-002 / rulings R2, R3: the rows of the ONE non-empty level (the validator made sure there is exactly one),
 	/// de-duplicated; unknown or inactive ids, an employee with no department, and a Department Lead's target outside
-	/// their department are 400 keyed to the field. Ids are checked against the active directory the pickers read.
+	/// their department are 400 keyed to the field. Departments and employees are checked against the active HRIS
+	/// directory; business units against the Team Roster pickers (ISS-010).
 	/// </summary>
 	private async Task<List<TargetRow>> TargetRowsAsync(CreatePolicyRequest request, PolicyCaller caller, CancellationToken ct)
 	{
@@ -437,13 +448,18 @@ public sealed class PolicyService(
 		{
 			const string field = nameof(CreatePolicyRequest.BusinessUnitIds);
 			var ids = teamIds.Distinct().ToList();
-			// The team's department (old SelectDepartmentTeamInfo); the lowest one if HRIS disagrees with itself.
-			var teams = (await executor.ToListAsync(active
-					.Where(e => e.TeamId != null && e.DepartmentId != null && ids.Contains(e.TeamId.Value))
-					.Select(e => new { Team = e.TeamId!.Value, Department = e.DepartmentId!.Value }).Distinct(), ct))
-				.GroupBy(t => t.Team).ToDictionary(g => g.Key, g => g.Min(t => t.Department));
+			// ISS-010 (ADR 0011 decision 8): an ACTIVE app.RosterTeams team with a department; the row stores the roster
+			// team's department. An HRIS team id is unknown here (the two id spaces are unrelated).
+			var teams = (await executor.ToListAsync(unitOfWork.Repository<RosterTeam>().Query()
+					.Where(t => t.IsActive && t.DepartmentId != null && ids.Contains(t.TeamId))
+					.Select(t => new { t.TeamId, Department = t.DepartmentId!.Value }), ct))
+				.ToDictionary(t => t.TeamId, t => t.Department);
 			if (!ids.All(teams.ContainsKey)) throw Refused(field, PolicyMessages.BusinessUnitUnknown);
+			// Ruling R2 first, so a Department Lead learns why another department's team is refused.
 			if (own is { } d && ids.Any(i => teams[i] != d)) throw Refused(field, PolicyMessages.BusinessUnitOutsideOwn);
+			// ...and only a team the Business Unit picker offers this caller (a direct call gets no more than the picker).
+			var offered = await pickers.OfferedBusinessUnitIdsAsync(ScopePolicies.Policy, ids, ct);
+			if (!ids.All(offered.Contains)) throw Refused(field, PolicyMessages.BusinessUnitUnknown);
 			return ids.Select(i => new TargetRow(teams[i], i, null)).ToList();
 		}
 
@@ -454,7 +470,9 @@ public sealed class PolicyService(
 			if (!ids.All(i => people.TryGetValue(i, out var p) && p.IsActive)) throw Refused(field, PolicyMessages.EmployeeUnknown);
 			if (ids.Any(i => people[i].DepartmentId is null)) throw Refused(field, PolicyMessages.EmployeeWithoutDepartment);
 			if (own is { } d && ids.Any(i => people[i].DepartmentId != d)) throw Refused(field, PolicyMessages.EmployeeOutsideOwn);
-			return ids.Select(i => new TargetRow(people[i].DepartmentId!.Value, people[i].TeamId, i)).ToList();
+			// Ruling R3 as changed by ISS-010: the HRIS department and the current roster team, or none (not required).
+			var rosterTeams = await RosterTeamNames.CurrentTeamsAsync(unitOfWork, executor, ids, ct);
+			return ids.Select(i => new TargetRow(people[i].DepartmentId!.Value, rosterTeams.GetValueOrDefault(i)?.TeamId, i)).ToList();
 		}
 	}
 

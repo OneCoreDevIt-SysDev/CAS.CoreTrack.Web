@@ -42,15 +42,21 @@ Roster pickers (ADR 0011, BR-ACC-010), in `Application/Features/Shared/Roster/`:
 - `IRosterPickerService` (`GetDepartmentsAsync(policy)`, `GetBusinessUnitsAsync(policy, departmentId)`,
   `GetEmployeesAsync(policy, departmentId, businessUnitId)`): the three pickers, limited to the employees
   the policy's record scope reaches, never the caller, HRIS-active employees only. The Scorecard,
-  Performance Evaluation, Coaching, PIP and OVR controllers call it from their `dropdowns/*` routes.
+  Performance Evaluation, Coaching, PIP and OVR controllers call it from their `dropdowns/*` routes with
+  `ScopePolicies.EmployeeRecord`, and the Policies controller with `ScopePolicies.Policy` (ISS-010).
+  `OfferedBusinessUnitIdsAsync(policy, ids)` answers which submitted roster teams the Business Unit picker
+  would offer the caller (Policies create checks its `BusinessUnitIds` with it).
 - `RosterTeamNames`: the subject's current active roster team name (the Business Unit on detail, PDF and the
   Home Violations hint; no roster row = null, no HRIS fallback) and `MemberIds(team)`, the subquery behind the
   dashboard Business Unit filter.
 - `ScopePolicy.RequiresRosteredSubject` (set on `ScopePolicies.EmployeeRecord`): `RecordScope.EnsureCanCreateAboutAsync`
   ends with `IEmployeeDirectory.IsRosteredAsync` and answers 409 "This employee is not on the Team Roster. Add them to a team before creating a record about them." It is the last gate, after the 404 and
   create-type checks.
-- Policies is not on the roster yet: it keeps `IScorecardDropdownService` and HRIS teams until Phase 5 of
-  ISS-001 (ADR 0011 section 8).
+- Policies is on the roster since ISS-010 (ADR 0011 section 8): pickers, Business Unit targets, the required
+  set and the Business Unit shown all use roster teams (`docs/modules/policies.md`). It does not set
+  `RequiresRosteredSubject`: a policy is not a record about the employee. `IScorecardDropdownService` is gone.
+- `RosterTeamNames.CurrentTeamsAsync`: the current roster team id and name per employee (same selection as the
+  names), used for the team Policies records on an employee row.
 
 ## Permissions and menus
 
@@ -181,8 +187,9 @@ The record rules apply to every module's endpoints. The foundation itself expose
   `accessTypes` and permissions are the previewed role's; the real Admin only sees the preview bar.
 - **Roster team ids and HRIS team ids are different numbers; never join or compare them.** Roster team 11
   is "Recovery - Prevention Saves", HRIS team 11 is "Data Generalist (Utilities)". A Business Unit id from
-  `dropdowns/business-units` or the dashboard filter is a `RosterTeams.TeamId`. Only Policies still holds
-  HRIS team ids (`pol.DocumentPermissions.TeamId`, until Phase 5 of ISS-001). A join between the two
+  `dropdowns/business-units` or the dashboard filter is a `RosterTeams.TeamId`. Since ISS-010
+  `pol.DocumentPermissions.TeamId` is a roster id too (rows written before it held HRIS ids until
+  `pol_align_2_TeamTargetsToEmployees.sql` freezes them). A join between the two
   spaces builds, runs and returns wrong rows.
 - **An employee with no active roster row cannot have a record created about them (409, BR-ACC-010)**, for
   every role, Admin included, until they are rostered, and they appear in no Employee picker. The same 409

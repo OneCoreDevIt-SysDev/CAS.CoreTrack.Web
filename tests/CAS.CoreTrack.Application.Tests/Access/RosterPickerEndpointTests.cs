@@ -18,6 +18,7 @@ public sealed class RosterPickerEndpointTests
 		typeof(PipsController),
 		typeof(PerformanceEvaluationsController),
 		typeof(ViolationReportsController),
+		typeof(PoliciesController), // ISS-010
 	};
 
 	[Theory]
