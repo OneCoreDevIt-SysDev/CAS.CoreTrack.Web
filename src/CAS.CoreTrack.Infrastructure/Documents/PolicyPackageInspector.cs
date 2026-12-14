@@ -163,7 +163,9 @@ public sealed class PolicyPackageInspector : IPolicyDocumentInspector
 					return PolicyPackageVerdict.Refused("an external relationship that is not a hyperlink");
 			}
 			// CT-06 R1: an internal target must be an entry (the SDK throws InvalidOperationException otherwise: a 500).
-			else if (ResolveTarget(relationship.Source, relationship.Target) is not { } part || !package.Names.Contains(part))
+			// A hyperlink is a reference the SDK never loads as a part, so an internal one may point anywhere.
+			else if (!string.Equals(type, HyperlinkType, StringComparison.OrdinalIgnoreCase)
+				&& (ResolveTarget(relationship.Source, relationship.Target) is not { } part || !package.Names.Contains(part)))
 			{
 				return PolicyPackageVerdict.Refused("a relationship to a part that is not in the package");
 			}

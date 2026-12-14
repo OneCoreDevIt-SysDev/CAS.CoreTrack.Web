@@ -247,6 +247,17 @@ public sealed class PolicyPackageInspectorTests
 	}
 
 	[Fact]
+	public async Task CT06_R1_an_internal_hyperlink_to_something_that_is_not_a_part_is_accepted()
+	{
+		// The SDK treats a hyperlink as a reference, never loads it as a part, and stamps such a file fine; some
+		// generators write internal hyperlinks without TargetMode="External". Only parts must exist.
+		Assert.Equal(PolicyPackageVerdict.Accepted,
+			await Inspect(Minimal(documentRelationships: Relationship("hyperlink", "#bookmark"))));
+		Assert.Equal(PolicyPackageVerdict.Accepted,
+			await Inspect(Minimal(documentRelationships: Relationship("hyperlink", "other.docx"))));
+	}
+
+	[Fact]
 	public async Task CT06_R2_a_case_variant_duplicate_content_types_entry_is_refused()
 	{
 		var second = Utf8("<?xml version=\"1.0\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"

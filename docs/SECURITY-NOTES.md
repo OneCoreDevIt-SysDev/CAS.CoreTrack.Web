@@ -455,7 +455,7 @@ with their conditions or owned by a later plan.
   no attached template, alternative-format chunk, OLE, ActiveX or VBA parts. A refusal is 400 at upload
   and 409 at preview and download. The stamper's `MaxCharactersInPart` is 50,000,000 and its SDK failures
   are 409, never 500 (L1).
-- **CT-06 R1 (fixed): dangling internal relationship.** The inspector refuses an internal relationship
+- **CT-06 R1 (fixed): dangling internal relationship.** The inspector refuses an internal relationship (other than a hyperlink, which the SDK never loads as a part)
   whose target is not an entry, resolved per OPC (from the source part's folder, `/` from the package
   root, `..` normalised, percent-decoded, fragment dropped, case-insensitive). The SDK threw
   `InvalidOperationException` on one: a 500 at preview, now 400 at upload and 409 at preview/download.
