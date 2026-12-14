@@ -15,7 +15,8 @@ namespace CAS.CoreTrack.Web.Server.Controllers;
 /// test keeps it that way); a wrong row is corrected by importing it again (BR-SFR3-005).
 /// </summary>
 [Route("api/sfr3")]
-public class Sfr3Controller(ISfr3ImportService imports, ISfr3RowService rows) : ApiControllerBase
+public class Sfr3Controller(ISfr3ImportService imports, ISfr3RowService rows, ISfr3DashboardService dashboard)
+	: ApiControllerBase
 {
 	/// <summary>
 	/// One .xlsx of at most 20 MB (FilePurposes.ImportMaxBytes, the Sfr3Import purpose) plus the multipart framing.
@@ -86,4 +87,15 @@ public class Sfr3Controller(ISfr3ImportService imports, ISfr3RowService rows) : 
 	public async Task<ActionResult<ApiResponse<DataTableResponse<Sfr3AggregateRowDto>>>> GetAggregates(
 		[FromQuery] Sfr3AggregateTableRequest request, CancellationToken ct) =>
 		Ok(await rows.GetAggregatesAsync(request, ct));
+
+	/// <summary>
+	/// The analytic dashboard (ruling R7): <c>?grain=Month|Quarter|Year</c> (default Month) and <c>?period=</c> (the grain's
+	/// key, or a month <c>yyyy-MM</c> at any grain; default the latest period with data). 400 on a bad grain or period.
+	/// </summary>
+	[HttpGet("dashboard")]
+	[NoStore]
+	[HasPermission(Sfr3Permissions.View)]
+	public async Task<ActionResult<ApiResponse<Sfr3DashboardDto>>> GetDashboard(
+		[FromQuery] Sfr3DashboardRequest request, CancellationToken ct) =>
+		Ok(await dashboard.GetDashboardAsync(request, ct));
 }

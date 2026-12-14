@@ -188,7 +188,7 @@ Real values; test names follow the ID, for example `BR_SFR3_002_Score80_IsGreen`
   (average, 1 decimal) and the band is Yellow, whatever the monthly `Color` values.
 - BR-SFR3-003: Given month grain, selected period 2026-06 and an employee Red in June, then listed
   (trigger 1).
-- BR-SFR3-003: Given Red in April and May and Yellow in June (score 65, May 62, so no drop of 10),
+- BR-SFR3-003: Given Red in April and May and Yellow in June (score 65, May 55, so no drop of 10),
   then not listed for June; given Red in May and June, then listed with 2 consecutive Red periods
   (trigger 2, which the old code makes always also trigger 1, see (bd)); given Red in April and
   June and no row in May while others have May data, then listed for June with a streak of 1.
@@ -197,8 +197,8 @@ Real values; test names follow the ID, for example `BR_SFR3_002_Score80_IsGreen`
   71 is compared with April (delta -11.0) and listed.
 - BR-SFR3-003: Given quarter grain and Red in 2026-Q1 and 2026-Q2, then listed for 2026-Q2 (2
   periods); given year grain, then only trigger 1 and trigger 3 can add anyone.
-- BR-SFR3-003 (ruling R10): Given an employee Red in June (score 62) with a May score of 75 (delta
-  -13.0), then listed once with BOTH triggers, "Red now" and "Drop of 10 or more"; given Red in May
+- BR-SFR3-003 (ruling R10): Given an employee Red in June (score 58) with a May score of 75 (delta
+  -17.0), then listed once with BOTH triggers, "Red now" and "Drop of 10 or more"; given Red in May
   and June with no drop, then "Red now" and "2 or more Red periods"; given Yellow in June with a
   drop of 12, then only the drop trigger.
 - BR-SFR3-003: Given an employee with no row in the selected period, then not listed even if Red
@@ -263,7 +263,7 @@ Plan 08 rulings R1, R6, R7, R11. Built in Task 3 (`Sfr3Controller`, `Sfr3ImportS
 | POST | `/api/sfr3/unmatched/{id}/link` | `sfr3.create` | Body `{ "type": "metrics" \| "aggregates", "employeeId": n }` (the type says which table `{id}` is in). Sets `EmployeeId` on that current row only; never writes the roster (BR-SFR3-004, R11). 404: no current row of that type and id (a retired copy included); 409: the row already has an employee, or the employee has no active `app.EmployeeRosters` row; 400: a bad type |
 | GET | `/api/sfr3/metrics` | `sfr3.view` | Read-only list of current Performance Metric rows (Id, EmployeeId, SystemName, StartOfPeriod, Cadence, PerformanceScore, Team, SubTeam, Notes, ImportBatchId), paged, newest period first by default; filters `from`, `to` (inclusive, on StartOfPeriod), `cadence`, `team` (exact), `search` (name, team, sub-team, cadence) |
 | GET | `/api/sfr3/aggregates` | `sfr3.view` | Read-only list of current Scorecard Aggregate rows (Id, EmployeeId, SystemName, Month, Team, SubTeam, Color, PerformanceScore, ScorecardCadence, ImportBatchId), same paging and filters on Month; `search` also covers Color |
-| GET | `/api/sfr3/dashboard?grain=&period=` | `sfr3.view` | The read model from the pure `Sfr3Analytics` class: periods, coverage, organisation and team buckets, employee series, watchlist with every fired trigger, rankings, Notes KPIs (BR-SFR3-002, BR-SFR3-003). Task 4 |
+| GET | `/api/sfr3/dashboard?grain=&period=` | `sfr3.view` | `Sfr3DashboardDto` from the pure `Sfr3Analytics` (Task 4; see "Dashboard read model" below): the selected period and its coverage note, the period list for the dropdown, then one section per tab (`overview`, `teams`, `employees`, `trends`, `deepDives`) (BR-SFR3-002, BR-SFR3-003). `grain` = `Month` (default), `Quarter` or `Year`, case-insensitive; `period` = the grain's key (`2026-06`, `2026-Q2`, `2026`) or a month `yyyy-MM` at any grain; empty = the default period. 400 (`grain` / `period` in `errors`) for anything else; a well-formed period with no data falls back to the default |
 
 The two lists show current rows only: BR-SFR3-005 says older copies are never shown, so there is no
 "include history" switch (ruling R6 said "IsCurrent = 1 by default"; the rule wins). Permission strings
@@ -274,6 +274,112 @@ Reads need `sfr3.view`; the two imports and the link need `sfr3.create` (and the
 check, BR-SFR3-001). There is no PUT or DELETE on any imported row (BR-SFR3-007). The old routes, for reference:
 `POST api/sfr3/import`, `POST api/sfr3/dashboard`, `POST api/sfr3scorecardaggregate/import`,
 `POST api/sfr3scorecardaggregate/dashboard`.
+
+## Dashboard read model
+
+Plan 08 Task 4, rulings R7, R9, R10, R14. Code: `Features/Sfr3/Sfr3Analytics.cs` (bands, rounding, the grain model,
+one person at a period), `Sfr3DashboardSections.cs` (Overview, Teams, Employees, Trends), `Sfr3NotesKpis.cs` (Deep
+Dives), `Sfr3Periods.cs` (grain, keys, labels, coverage), `Sfr3DashboardDtos.cs` (contract and validator),
+`Sfr3DashboardService.cs` (reads the rows, checks BR-SFR3-001). Everything is computed in `Sfr3Analytics`, which does no
+data access, so every formula is a unit test (`tests/.../Sfr3/Sfr3AnalyticsTests.cs`).
+
+Old sources (read only), under `cas.opsportal.web.client/src/features/sfr3/`: `utils/analytics.js` (below `analytics.js`),
+`constants/analytics.js`, `pages/AnalyticDashboard.jsx`, `hooks/analytics/useSfr3Analytics.js`,
+`components/analytics/PeriodFilter.jsx`, `components/analytics/tabs/*Tab.jsx` and `components/analytics/dialogs/*`.
+
+### Datasets
+
+As the old page did (`useSfr3Analytics.js:308-339` fetched both tables in full; `AnalyticDashboard.jsx:78-81` built one
+model from both):
+
+- **Scorecard Aggregates** (current rows, BR-SFR3-005) feed everything except Deep Dives: the period list, coverage,
+  every score, band and bucket, the rankings, the trends and the watchlist. The old page shows "No scorecard data" when
+  there are none (`AnalyticDashboard.jsx:115, 141-160`); here `period` is null and the period-scoped sections are empty.
+- **Performance Metrics** (current rows) feed only the Deep Dives section, through the KPIs read from `Notes`. Their
+  `PERFORMANCE_SCORE` is not used by the dashboard (the old one did not use it either).
+- One person = the system name trimmed and lower-cased (BR-SFR3-004, `analytics.js:11-15, 126`). Scorecard rows are
+  first reduced to one per person + MONTH, the highest `AggregateId` winning (`analytics.js:189-209`). CoreTrack already
+  keeps one current row per person + month + cadence, so this only matters when one person has two cadences in the same
+  month: the later upload wins and the other is not counted (open question (bf)). A Performance Metric row joins its
+  person by employee id when a Scorecard row carries the same id, else by name (`analytics.js:521-526`).
+
+### Grain and period
+
+- Grain `Month`, `Quarter`, `Year` (`constants/analytics.js:141-178`); period keys `2026-06`, `2026-Q2`, `2026`
+  (`analytics.js:49-57`), labels "Jun 2026" / "Q2 2026" / "2026" and short labels "Jun" / "Q2" / "2026" (`:70-97`).
+- `periods` = every period at the grain in which ANY person has a Scorecard Aggregate row, oldest first
+  (`analytics.js:302`); the dropdown lists them newest first (`PeriodFilter.jsx:414`). "Previous period" is the period
+  before the selected one in that list (the previous one WITH data, not the calendar one; `analytics.js:629`).
+- Default period (no `period`, or one without data): the latest period with data that is not after the current period
+  (today from `IDateTimeProvider`, Asia/Manila); if every period is in the future, the latest. The old page took the
+  latest period with data (`AnalyticDashboard.jsx:89-99`); the clamp is new, so a mistyped future month in an upload
+  does not become the default. An explicit `period` with data is always honoured.
+- A month `yyyy-MM` sent at Quarter or Year grain selects the period holding it (the old "anchor month",
+  `AnalyticDashboard.jsx:83-105`). Each period in `periods` carries `lastMonthWithData`: when the user changes the grain,
+  the client sends that month as `period`, so the new grain lands on real data, as the old page did.
+- Coverage (`analytics.js:309-317`, `PeriodFilter.jsx:422-426`): `monthsWithData` = distinct months in the period with
+  at least one Scorecard Aggregate row (anyone's, scored or not); `monthsInPeriod` = 1, 3 or 12; `isPartial` when fewer;
+  `note` = "1 of 3 months" / "7 of 12 months" when partial, otherwise absent (never at Month grain).
+
+### Formulas
+
+Scores are `decimal` throughout. "1 decimal" means the old `round1` (`Math.round(x * 10) / 10`, `analytics.js:118-119`):
+a half rounds UP towards +infinity (72.35 reads 72.4, -10.05 reads -10.0), applied to the exact decimal.
+
+| Figure | Rule | Old source |
+|--------|------|-----------|
+| Band (BR-SFR3-002) | Green >= 80, Yellow >= 60, Red < 60, Grey = no score; the score as given, never rounded first. The imported `Color` is never used (ruling R9) | `analytics.js:106-112`, `constants/analytics.js:7`; the colour override at `:115-116, 344-349` is dropped |
+| A person's score in a period | No scored month: none (Grey). One scored month: that month's score exactly. Two or more: their average, 1 decimal. The band is the band of that score at every grain | `analytics.js:327-351` |
+| Bucket (organisation, team, sub-team) | One entry per PERSON per period (never person-months): `members`, `scored`, counts per band, `average` = average of the people's period scores, 1 decimal. A team's band is the band of its 1-decimal average | `analytics.js:161-187, 319-389, 641` |
+| A person's team | The team and sub-team of their latest row: per period for the buckets, overall for the lists and the cohort | `analytics.js:263-270, 292-297` |
+| Delta (person, team, organisation) | Person: this period's score minus the score of the nearest EARLIER period that has one (periods with no score or no row are skipped), 1 decimal. Team and organisation: average now minus the previous period's, both present | `analytics.js:599-608, 647-656, 715-718`; `TeamsTab.jsx:345-347` |
+| Consecutive Red | Red periods in a row ending at the selected one; a period with no row for the person breaks it | `analytics.js:610-616` |
+| Watchlist (BR-SFR3-003) | People WITH a row in the period and at least one trigger: `RedNow` (band Red), `RedStreak` (consecutive Red >= 2), `Drop` (delta <= -10.0; -9.9 is not). Every trigger that fired is listed (ruling R10). Order: consecutive Red descending, then score ascending (none last), then name | `analytics.js:664-676`; `constants/analytics.js:180-185` |
+| Team ranking, top team | Teams with people in the period by average descending (no average = -1, so last), then name; top team = the first with an average | `analytics.js:637-645, 703-704` |
+| Team movers, biggest move | Teams with an average now and before, delta descending; biggest move = the largest absolute delta (the first on a tie) | `analytics.js:647-656, 705-708` |
+| Employee ranking and movers | `ranking`: everyone scored in the period, score descending; `topPerformers` its first 10. `movers`: everyone with a delta, descending; `mostImproved` the first 5 with delta > 0; `steepestDeclines` the 5 most negative, steepest first. A client-side search or team filter filters `ranking` / `movers` first and slices after | `analytics.js:678-691`; `EmployeesTab.jsx:159-176` |
+| Team rank (employee dialog) | Rank among the people of the same latest team scored in the period | `EmployeeDrillDialog.jsx:258-271` |
+| Mean and volatility | Over the person's MONTHLY scores, whatever the grain: mean and population standard deviation, 1 decimal; `monthsTracked` = months with a row, `scoredMonths` = months with a score; the consistency map shows people with 2 or more scored months | `analytics.js:391-417, 693-701` |
+| Heatmap, team cards, cohort | Overview heatmap: teams by selected-period average descending (none = -1), then name. Teams tab: average descending, teams without one last, then name. Cohort: the team's people by selected-period score descending, unscored last, then name; default cohort team = the first watchlist entry's team, else the first team | `OverviewTab.jsx:21-46`; `TeamsTab.jsx:326-336`; `TrendsTab.jsx:62-66, 148-184` |
+| Notes KPIs (Deep Dives, ruling R14) | Notes split on `\|`, `;`, line breaks, and on a comma followed by another `Key:`; a `Key: value` pair counts when the value, without `%`, `$`, commas and spaces, is entirely a number. Per label and MONTH a Monthly row wins over Weekly rows (each side averaged), then the months of the period are averaged, 1 decimal (also for counts such as Points, open question (bh)). Primary KPI = the label a team reports most often (ties by name). Members are shown at their latest metric period, under the team of their latest metric row | `analytics.js:132-155, 448-588`; `DeepDivesTab.jsx:318-410` |
+
+Ties the old code left to insertion order are broken by name (case-insensitive) so the order is stable.
+
+### DTO shape (`Sfr3DashboardDto`, camelCase; null members are omitted)
+
+```
+grain, period?, periodLabel?, previousPeriod?, previousPeriodLabel?
+coverage?: { monthsWithData, monthsInPeriod, isPartial, note? }
+periods: [{ key, label, shortLabel, lastMonthWithData, coverage }]
+summary: { employeeCount, teams[], scorecardRowCount, metricRowCount, span }
+overview: { organisation: Mix, previousOrganisation?: Mix, organisationDelta?, organisationTrend: Point[],
+            teamRanking: (Mix + team)[], movers: { team, delta }[], topTeam?, biggestMove?,
+            heatmap: { team, cells: Point[] }[] }
+teams: { teams: [{ team, current: Mix, previousAverage?, delta?, history: (Mix + period)[],
+                   subTeams: { subTeam, members, average?, band }[] }] }
+employees: { people: (Rank + employeeId?, subTeam?, teamRank?, teamScoredCount?, mean?, volatility?,
+                      monthsTracked, scoredMonths, history: Point[])[],
+             watchlist: (Rank + triggers: { code, label }[])[],
+             ranking: Rank[], topPerformers: Rank[], movers: Rank[], mostImproved: Rank[], steepestDeclines: Rank[],
+             consistencyMap: { key, name, team, mean, volatility, band }[] }
+trends: { organisationTrend: Point[], teamTrajectories: { team, latestAverage?, points: Point[] }[],
+          periodOverPeriod?: { period, previousPeriod, teams: { team, previousAverage?, average? }[] },
+          defaultCohortTeam?, cohorts: { team, members: { key, name, cells: Point[] }[] }[] }
+deepDives: { source: "Notes", sourceNote, scorecardTeamCount, coveredTeamCount,
+             teams: [{ team, primaryKpi, periods: { key, label, shortLabel }[],
+                       kpis: { label, latest?, points: { period, value }[] }[], memberLabels[],
+                       members: { key, name, period, periodLabel, hasScoreHistory, values: { label, value }[] }[] }] }
+
+Mix   = { members, scored, average?, band, green, yellow, red, grey }
+Point = { period, score?, band }   (a period with no data: score absent, band "Grey")
+Rank  = { key, name, team, score?, band, delta?, consecutiveRed }
+```
+
+`band` is `Green`, `Yellow`, `Red` or `Grey`; trigger codes are `RedNow` ("Red now"), `RedStreak` ("2 or more Red
+periods"), `Drop` ("Drop of 10 or more"). `employees.people[].history` lists only the periods the person has a row in (a
+row without a score has no `score`), so the client can tell "no row" from "no score" as the old dialog did; the heatmap,
+trajectory and cohort `cells` / `points` have one entry for every period. Deep Dives is full history at the grain and is
+not scoped to the selected period (`AnalyticDashboard.jsx:246-251` passes it the model only).
 
 ## Dependencies on other modules
 

@@ -63,8 +63,8 @@ public sealed class Sfr3EndpointTests
 	{
 		Assert.Equal("api/sfr3", typeof(Sfr3Controller).GetCustomAttribute<RouteAttribute>()!.Template);
 		Assert.Equal(
-			[("GET", "aggregates"), ("GET", "imports"), ("GET", "imports/{id:int}"), ("GET", "metrics"), ("GET", "unmatched"),
-			 ("POST", "imports/aggregates"), ("POST", "imports/metrics"), ("POST", "unmatched/{id:int}/link")],
+			[("GET", "aggregates"), ("GET", "dashboard"), ("GET", "imports"), ("GET", "imports/{id:int}"), ("GET", "metrics"),
+			 ("GET", "unmatched"), ("POST", "imports/aggregates"), ("POST", "imports/metrics"), ("POST", "unmatched/{id:int}/link")],
 			Routes().OrderBy(r => r.Verb).ThenBy(r => r.Template, StringComparer.Ordinal));
 	}
 
