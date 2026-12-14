@@ -69,7 +69,7 @@ internal static class Sfr3DashboardSections
 
 	public static Sfr3TeamsDto Teams(Sfr3Model model, Sfr3PeriodView view) => new()
 	{
-		// TeamsTab.jsx:326-336: highest average first, teams without one last, then name.
+		// TeamsTab.jsx:37-44: highest average first, teams without one last, then name.
 		Teams = model.Teams
 			.OrderBy(t => TeamAverage(model, t, view.Key) is null ? 1 : 0)
 			.ThenByDescending(t => TeamAverage(model, t, view.Key))
@@ -83,7 +83,7 @@ internal static class Sfr3DashboardSections
 					Team = team,
 					Current = Mix<Sfr3HealthMixDto>(TeamBucket(model, team, view.Key)),
 					PreviousAverage = before,
-					// TeamsTab.jsx:345-347
+					// TeamsTab.jsx:53-55
 					Delta = now is not null && before is not null ? Sfr3Analytics.Round1(now.Value - before.Value) : null,
 					// TeamDetailDialog.jsx:51-107: the mix in every period (zero when none).
 					History = model.Periods.Select(p => Mix<Sfr3PeriodMixDto>(TeamBucket(model, team, p)) with { Period = p }).ToList(),
@@ -113,7 +113,7 @@ internal static class Sfr3DashboardSections
 			.Select(p => Rank<Sfr3EmployeeRankDto>(p.Person, p.At))
 			.ToList();
 
-		// EmployeeDrillDialog.jsx:258-271: rank among the people of the same (latest) team scored in the period.
+		// EmployeeDrillDialog.jsx:46-58: rank among the people of the same (latest) team scored in the period.
 		var teamRanks = present
 			.GroupBy(p => p.Person.Team, StringComparer.Ordinal)
 			.ToDictionary(g => g.Key, g => g

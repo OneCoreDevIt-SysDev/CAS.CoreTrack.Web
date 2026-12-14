@@ -107,7 +107,7 @@ public static partial class Sfr3NotesKpis
 		var personMeta = new Dictionary<string, (string Name, string Team, string Month)>(StringComparer.Ordinal);
 		var labelFrequency = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
 
-		// Rows by id, as the old full fetch returned them (useSfr3Analytics.js:313-320).
+		// Rows by id, as the old full fetch returned them (useSfr3Analytics.js:10-17).
 		foreach (var row in currentMetrics)
 		{
 			var monthKey = Sfr3Periods.MonthKey(row.StartOfPeriod);
@@ -159,7 +159,7 @@ public static partial class Sfr3NotesKpis
 				Name = meta.Name,
 				Period = latest,
 				PeriodLabel = Sfr3Periods.Label(latest),
-				// DeepDivesTab.jsx:543-545: the employee dialog opens only for someone with Scorecard history.
+				// DeepDivesTab.jsx:254-256: the employee dialog opens only for someone with Scorecard history.
 				HasScoreHistory = model.PeopleByKey.ContainsKey(key),
 				Values = values
 			}));
@@ -189,13 +189,13 @@ public static partial class Sfr3NotesKpis
 				{
 					Key = p, Label = Sfr3Periods.Label(p), ShortLabel = Sfr3Periods.ShortLabel(p)
 				}).ToList(),
-				// DeepDivesTab.jsx:329-335, 381: primary first, then by name; the stat card is the latest value (:321-327).
+				// DeepDivesTab.jsx:41-46, 92: primary first, then by name; the stat card is the latest value (:33-38, 159).
 				Kpis = PrimaryFirst(series.Keys, primary)
 					.Select(label => new Sfr3KpiSeriesDto { Label = label, Latest = series[label][^1].Value, Points = series[label] })
 					.ToList(),
-				// DeepDivesTab.jsx:397-401
+				// DeepDivesTab.jsx:108-112
 				MemberLabels = PrimaryFirst(teamMembers.SelectMany(m => m.Values.Select(v => v.Label)).Distinct(StringComparer.Ordinal), primary),
-				// DeepDivesTab.jsx:403-410: primary KPI highest first, members without it last, then name.
+				// DeepDivesTab.jsx:114-121: primary KPI highest first, members without it last, then name.
 				Members = teamMembers
 					.Select(m => (Member: m, Primary: m.Values.FirstOrDefault(v => v.Label == primary)?.Value))
 					.OrderBy(m => m.Primary is null ? 1 : 0)
@@ -206,7 +206,7 @@ public static partial class Sfr3NotesKpis
 			};
 		}).ToList();
 
-		// DeepDivesTab.jsx:365-373: counted against the SCORECARD teams (a metric-only team is not one of them).
+		// DeepDivesTab.jsx:80-84, 142-148: counted against the SCORECARD teams (a metric-only team is not one of them).
 		return new Sfr3DeepDivesDto
 		{
 			ScorecardTeamCount = model.Teams.Count,

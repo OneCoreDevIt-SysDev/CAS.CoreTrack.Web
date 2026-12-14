@@ -289,7 +289,7 @@ Old sources (read only), under `cas.opsportal.web.client/src/features/sfr3/`: `u
 
 ### Datasets
 
-As the old page did (`useSfr3Analytics.js:308-339` fetched both tables in full; `AnalyticDashboard.jsx:78-81` built one
+As the old page did (`useSfr3Analytics.js:10-35` fetched both tables in full; `AnalyticDashboard.jsx:78-81` built one
 model from both):
 
 - **Scorecard Aggregates** (current rows, BR-SFR3-005) feed everything except Deep Dives: the period list, coverage,
@@ -308,7 +308,7 @@ model from both):
 - Grain `Month`, `Quarter`, `Year` (`constants/analytics.js:141-178`); period keys `2026-06`, `2026-Q2`, `2026`
   (`analytics.js:49-57`), labels "Jun 2026" / "Q2 2026" / "2026" and short labels "Jun" / "Q2" / "2026" (`:70-97`).
 - `periods` = every period at the grain in which ANY person has a Scorecard Aggregate row, oldest first
-  (`analytics.js:302`); the dropdown lists them newest first (`PeriodFilter.jsx:414`). "Previous period" is the period
+  (`analytics.js:302`); the dropdown lists them newest first (`PeriodFilter.jsx:61`). "Previous period" is the period
   before the selected one in that list (the previous one WITH data, not the calendar one; `analytics.js:629`).
 - Default period (no `period`, or one without data): the latest period with data that is not after the current period
   (today from `IDateTimeProvider`, Asia/Manila); if every period is in the future, the latest. The old page took the
@@ -317,7 +317,7 @@ model from both):
 - A month `yyyy-MM` sent at Quarter or Year grain selects the period holding it (the old "anchor month",
   `AnalyticDashboard.jsx:83-105`). Each period in `periods` carries `lastMonthWithData`: when the user changes the grain,
   the client sends that month as `period`, so the new grain lands on real data, as the old page did.
-- Coverage (`analytics.js:309-317`, `PeriodFilter.jsx:422-426`): `monthsWithData` = distinct months in the period with
+- Coverage (`analytics.js:309-317`, `PeriodFilter.jsx:69-73`): `monthsWithData` = distinct months in the period with
   at least one Scorecard Aggregate row (anyone's, scored or not); `monthsInPeriod` = 1, 3 or 12; `isPartial` when fewer;
   `note` = "1 of 3 months" / "7 of 12 months" when partial, otherwise absent (never at Month grain).
 
@@ -332,16 +332,16 @@ a half rounds UP towards +infinity (72.35 reads 72.4, -10.05 reads -10.0), appli
 | A person's score in a period | No scored month: none (Grey). One scored month: that month's score exactly. Two or more: their average, 1 decimal. The band is the band of that score at every grain | `analytics.js:327-351` |
 | Bucket (organisation, team, sub-team) | One entry per PERSON per period (never person-months): `members`, `scored`, counts per band, `average` = average of the people's period scores, 1 decimal. A team's band is the band of its 1-decimal average | `analytics.js:161-187, 319-389, 641` |
 | A person's team | The team and sub-team of their latest row: per period for the buckets, overall for the lists and the cohort | `analytics.js:263-270, 292-297` |
-| Delta (person, team, organisation) | Person: this period's score minus the score of the nearest EARLIER period that has one (periods with no score or no row are skipped), 1 decimal. Team and organisation: average now minus the previous period's, both present | `analytics.js:599-608, 647-656, 715-718`; `TeamsTab.jsx:345-347` |
+| Delta (person, team, organisation) | Person: this period's score minus the score of the nearest EARLIER period that has one (periods with no score or no row are skipped), 1 decimal. Team and organisation: average now minus the previous period's, both present | `analytics.js:599-608, 647-656, 715-718`; `TeamsTab.jsx:53-55` |
 | Consecutive Red | Red periods in a row ending at the selected one; a period with no row for the person breaks it | `analytics.js:610-616` |
 | Watchlist (BR-SFR3-003) | People WITH a row in the period and at least one trigger: `RedNow` (band Red), `RedStreak` (consecutive Red >= 2), `Drop` (delta <= -10.0; -9.9 is not). Every trigger that fired is listed (ruling R10). Order: consecutive Red descending, then score ascending (none last), then name | `analytics.js:664-676`; `constants/analytics.js:180-185` |
 | Team ranking, top team | Teams with people in the period by average descending (no average = -1, so last), then name; top team = the first with an average | `analytics.js:637-645, 703-704` |
 | Team movers, biggest move | Teams with an average now and before, delta descending; biggest move = the largest absolute delta (the first on a tie) | `analytics.js:647-656, 705-708` |
 | Employee ranking and movers | `ranking`: everyone scored in the period, score descending; `topPerformers` its first 10. `movers`: everyone with a delta, descending; `mostImproved` the first 5 with delta > 0; `steepestDeclines` the 5 most negative, steepest first. A client-side search or team filter filters `ranking` / `movers` first and slices after | `analytics.js:678-691`; `EmployeesTab.jsx:159-176` |
-| Team rank (employee dialog) | Rank among the people of the same latest team scored in the period | `EmployeeDrillDialog.jsx:258-271` |
+| Team rank (employee dialog) | Rank among the people of the same latest team scored in the period | `EmployeeDrillDialog.jsx:46-58` |
 | Mean and volatility | Over the person's MONTHLY scores, whatever the grain: mean and population standard deviation, 1 decimal; `monthsTracked` = months with a row, `scoredMonths` = months with a score; the consistency map shows people with 2 or more scored months | `analytics.js:391-417, 693-701` |
-| Heatmap, team cards, cohort | Overview heatmap: teams by selected-period average descending (none = -1), then name. Teams tab: average descending, teams without one last, then name. Cohort: the team's people by selected-period score descending, unscored last, then name; default cohort team = the first watchlist entry's team, else the first team | `OverviewTab.jsx:21-46`; `TeamsTab.jsx:326-336`; `TrendsTab.jsx:62-66, 148-184` |
-| Notes KPIs (Deep Dives, ruling R14) | Notes split on `\|`, `;`, line breaks, and on a comma followed by another `Key:`; a `Key: value` pair counts when the value, without `%`, `$`, commas and spaces, is entirely a number. Per label and MONTH a Monthly row wins over Weekly rows (each side averaged), then the months of the period are averaged, 1 decimal (also for counts such as Points, open question (bh)). Primary KPI = the label a team reports most often (ties by name). Members are shown at their latest metric period, under the team of their latest metric row | `analytics.js:132-155, 448-588`; `DeepDivesTab.jsx:318-410` |
+| Heatmap, team cards, cohort | Overview heatmap: teams by selected-period average descending (none = -1), then name. Teams tab: average descending, teams without one last, then name. Cohort: the team's people by selected-period score descending, unscored last, then name; default cohort team = the first watchlist entry's team, else the first team | `OverviewTab.jsx:21-46`; `TeamsTab.jsx:37-44`; `TrendsTab.jsx:62-66, 148-184` |
+| Notes KPIs (Deep Dives, ruling R14) | Notes split on `\|`, `;`, line breaks, and on a comma followed by another `Key:`; a `Key: value` pair counts when the value, without `%`, `$`, commas and spaces, is entirely a number. Per label and MONTH a Monthly row wins over Weekly rows (each side averaged), then the months of the period are averaged, 1 decimal (also for counts such as Points, open question (bh)). Primary KPI = the label a team reports most often (ties by name). Members are shown at their latest metric period, under the team of their latest metric row | `analytics.js:132-155, 448-588`; `DeepDivesTab.jsx:32-121` |
 
 Ties the old code left to insertion order are broken by name (case-insensitive) so the order is stable.
 

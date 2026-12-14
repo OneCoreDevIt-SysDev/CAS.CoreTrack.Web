@@ -126,7 +126,7 @@ public static partial class Sfr3Periods
 		_ => key
 	};
 
-	/// <summary>The partial-period note "1 of 3 months" (old <c>PeriodFilter.jsx:422-426</c>); null when the period is complete.</summary>
+	/// <summary>The partial-period note "1 of 3 months" (old <c>PeriodFilter.jsx:69-73</c>); null when the period is complete.</summary>
 	public static Sfr3CoverageDto Coverage(int monthsWithData, Sfr3Grain grain)
 	{
 		var monthsInPeriod = MonthsIn(grain);

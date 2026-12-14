@@ -84,7 +84,7 @@ public sealed record Sfr3PeriodOptionDto : Sfr3PeriodLabelDto
 	public Sfr3CoverageDto Coverage { get; init; } = new();
 }
 
-/// <summary>Partial-period coverage (old <c>utils/analytics.js:309-317</c>, <c>PeriodFilter.jsx:422-426</c>).</summary>
+/// <summary>Partial-period coverage (old <c>utils/analytics.js:309-317</c>, <c>PeriodFilter.jsx:69-73</c>).</summary>
 public sealed record Sfr3CoverageDto
 {
 	/// <summary>Distinct months in the period with at least one Scorecard Aggregate row (any person, scored or not).</summary>

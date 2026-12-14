@@ -379,7 +379,7 @@ internal sealed class Sfr3Model
 	/// <summary>
 	/// BR-SFR3-005: current rows only. Then one row per person + MONTH, the highest id (latest upload) winning, in the
 	/// order the person + month was first seen (old <c>dedupeScorecardRows</c>, <c>analytics.js:189-209</c>, over rows by
-	/// id, <c>useSfr3Analytics.js:313-320</c>). CoreTrack keeps one current row per person + month + CADENCE, so this only
+	/// id, <c>useSfr3Analytics.js:10-17</c>). CoreTrack keeps one current row per person + month + CADENCE, so this only
 	/// collapses two cadences of one month (open question (bf)). Rows with a blank name are skipped.
 	/// </summary>
 	private static List<ScorecardAggregate> Dedupe(IEnumerable<ScorecardAggregate> aggregates)
