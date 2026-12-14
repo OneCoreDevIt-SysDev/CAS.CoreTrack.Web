@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from "react";
+import { Fragment, useState, type MouseEvent } from "react";
 import { NavLink, matchPath, useLocation, useMatch } from "react-router-dom";
 import {
   IconAdjustments,
@@ -46,6 +46,7 @@ import {
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
+  SidebarSeparator,
   useSidebar,
 } from "@shared/components/ui/sidebar";
 
@@ -349,19 +350,29 @@ export function Sidebar() {
         <SidebarBrand />
       </SidebarHeader>
       <SidebarContent className="gap-0 py-1">
-        {toBlocks(menus).map((block) => (
-          <SidebarGroup key={block.key} className="px-3 py-1 group-data-[collapsible=icon]:px-2">
-            {block.label && (
-              <SidebarGroupLabel className="h-7 font-semibold tracking-wide uppercase">{block.label}</SidebarGroupLabel>
+        {toBlocks(menus).map((block, index) => (
+          <Fragment key={block.key}>
+            {/* Between sections only: none above the first, none above the footer. The inset matches
+                the group's padding so the line spans the item boxes. data-horizontal:w-auto replaces
+                the base Separator's data-horizontal:w-full: that variant is emitted after the
+                primitive's plain w-auto at equal specificity, so it would win and push the line past
+                the sidebar's edge once the margins apply. */}
+            {index > 0 && (
+              <SidebarSeparator className="mx-3 my-1 data-horizontal:w-auto group-data-[collapsible=icon]:mx-2" />
             )}
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {block.items.map((menu) => (
-                  <MenuItem key={menu.menuId} menu={menu} />
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+            <SidebarGroup className="px-3 py-1 group-data-[collapsible=icon]:px-2">
+              {block.label && (
+                <SidebarGroupLabel className="h-7 font-semibold tracking-wide uppercase">{block.label}</SidebarGroupLabel>
+              )}
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {block.items.map((menu) => (
+                    <MenuItem key={menu.menuId} menu={menu} />
+                  ))}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          </Fragment>
         ))}
       </SidebarContent>
       <SidebarFooter>
