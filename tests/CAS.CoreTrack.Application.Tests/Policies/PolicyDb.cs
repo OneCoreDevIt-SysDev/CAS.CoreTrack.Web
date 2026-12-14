@@ -258,14 +258,20 @@ public sealed class PolicyDb : IDisposable
 	}
 }
 
-/// <summary>Records each fill model and returns the template unchanged (the 3a stub's behaviour).</summary>
+/// <summary>
+/// Records each fill model and returns the template unchanged (the 3a stub's behaviour), or, when <see cref="Real"/> is
+/// set, what the real stamper returns (ISS-012: the service path end to end).
+/// </summary>
 public sealed class RecordingStamper : IPolicyDocumentStamper
 {
 	public List<PolicyStampModel> Models { get; } = [];
 
+	public IPolicyDocumentStamper? Real { get; set; }
+
 	public async Task<byte[]> StampAsync(Stream template, PolicyStampModel model, CancellationToken ct = default)
 	{
 		lock (Models) Models.Add(model);
+		if (Real is not null) return await Real.StampAsync(template, model, ct);
 		using var copy = new MemoryStream();
 		await template.CopyToAsync(copy, ct);
 		return copy.ToArray();

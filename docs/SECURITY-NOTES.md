@@ -466,10 +466,35 @@ with their conditions or owned by a later plan.
   Central Directory record (zip64 too) and walks the central directory headers in the raw bytes before
   `ZipArchive` builds any entries. More than 1,000, or no EOCD, is refused; the check on the opened
   archive stays as a second line.
-- **Field codes are not stripped (open question (as)).** INCLUDEPICTURE, INCLUDETEXT and DDE/DDEAUTO inside
-  the document text are neither stripped nor inspected; Word may prompt or fetch when an employee opens a
-  downloaded copy. The inspector does not check image or media parts' content, only sizes and
-  relationships.
+- **ISS-012 (fixed, open question (as) answered: strip at stamping): field codes, an allowlist that fails
+  closed.** Every stamped copy and preview keeps a Word field (complex or `w:fldSimple`) only when its
+  instruction can be judged and its first word is one of: PAGE, NUMPAGES, SECTIONPAGES, SECTION, DATE, TIME,
+  CREATEDATE, SAVEDATE, PRINTDATE, TOC, TOA, TC, TA, XE, INDEX, HYPERLINK, REF, PAGEREF, NOTEREF, SEQ,
+  STYLEREF, SYMBOL, EQ, FORMTEXT, FORMCHECKBOX, FORMDROPDOWN, MERGEFIELD, AUTHOR, TITLE, SUBJECT, KEYWORDS,
+  COMMENTS, LASTSAVEDBY, NUMWORDS, NUMCHARS, FILENAME, DOCPROPERTY, IF, COMPARE, QUOTE, LISTNUM, ADVANCE,
+  BARCODE, DISPLAYBARCODE, GOTOBUTTON. Every other field is removed keeping the text it displays: among them
+  INCLUDEPICTURE, INCLUDETEXT, INCLUDE, LINK, DDE, DDEAUTO, IMPORT, RD, DATABASE, AUTOTEXT, AUTOTEXTLIST,
+  ADDIN, PRIVATE, MACROBUTTON (it runs macros), EMBED, formulas and unknown names (`PolicyFieldSanitizer`,
+  before stamping). It covers the body, headers, footers, footnotes, endnotes and comments, and the same under
+  the glossary document, and finds field markup by name inside elements the SDK does not know (smart tags) and
+  in math runs. The first word skips white space and format characters (U+200B, U+00AD); text between begin
+  and separate counts as instruction; tracked changes are judged with and without deleted text (and without
+  inserted text unless the field itself was inserted), and every reading must be allowed. A field that cannot
+  be judged is removed: other content between begin and separate (`mc:AlternateContent`, a smart tag, content
+  control, custom XML, a paragraph, a math run...), a nested field that starts before the name is complete
+  (including a name built by a nested QUOTE), a begin, separate or end inside alternate content or deleted
+  text, an unknown `w:fldCharType`, a second separate or instruction text inside the result, a field never
+  closed. An `mc:AlternateContent` left without any Choice becomes its Fallback's content. The fields that
+  stay lose `w:dirty` and their form-field `w:entryMacro` and `w:exitMacro`; `w:updateFields` and
+  `w:mailMerge` are removed from the settings wherever they are. Every step is linear, the settings cleanup
+  included: each changed parent is rebuilt once (time-bounded tests on 100k paragraphs, 20k fields in one
+  paragraph and 200k + 200k settings elements). The stored file is not changed (the upload keeps the
+  original).
+- **Embedded packages are not inspected inside (accepted residual).** An embedded plain `.xlsx` or `.docx`
+  package stays in the copy as uploaded; its own content (for example DDE formulas or external links in an
+  embedded workbook) is not inspected. Opening it needs a double-click on the object, and Excel warns before
+  updating links or starting DDE. Macro-enabled, OLE and ActiveX embeds are refused by the inspector. The
+  inspector does not check image or media parts' content either, only sizes and relationships.
 - **M2 (fixed, open question (ar)): Department Lead narrowing.** A caller without all-documents reach sees,
   downloads and copy-signs only employees in their `ScopePolicies.Policy` reach on a multi-department
   document; delete and management signatures need every assignment row in their department (409). It
