@@ -182,6 +182,36 @@ public sealed class PolicyFinalFixWaveTests : PolicyTestBase
 	}
 
 	[Fact]
+	public async Task ISS_006_add_employees_never_tells_a_department_lead_about_another_departments_employee()
+	{
+		// A two-department document: Agent20 (department 7) acknowledged it, TlB (department 7) is assigned but pending.
+		var id = await CreateIdAsync(ToDepartments(Department19, Department7));
+		await AcknowledgeAsync(Agent20, id);
+
+		// Dl19 learns only "outside your department", never whether the other department's employee acknowledged
+		// or is already assigned (ISS-006: the department check runs first for a caller without All reach).
+		var mine = (await As(Dl19, s => s.AddEmployeesAsync(id,
+			new AddPolicyEmployeesRequest { EmployeeIds = [Agent20, TlB] }))).Data!;
+		Assert.Empty(mine.Added);
+		Assert.Equal(
+			[
+				new PolicySkippedEmployeeDto(Agent20, PolicySkipReasons.OutsideDepartment),
+				new PolicySkippedEmployeeDto(TlB, PolicySkipReasons.OutsideDepartment)
+			],
+			mine.Skipped);
+
+		// The Admin reaches every department, so the real reasons stay.
+		var all = (await As(AdminId, s => s.AddEmployeesAsync(id,
+			new AddPolicyEmployeesRequest { EmployeeIds = [Agent20, TlB] }))).Data!;
+		Assert.Equal(
+			[
+				new PolicySkippedEmployeeDto(Agent20, PolicySkipReasons.AlreadyAcknowledged),
+				new PolicySkippedEmployeeDto(TlB, PolicySkipReasons.AlreadyAssigned)
+			],
+			all.Skipped);
+	}
+
+	[Fact]
 	public async Task SEC_M2_department_lead_on_an_own_department_document_is_unchanged()
 	{
 		var id = await CreateIdAsync(ToDepartments(Department19));

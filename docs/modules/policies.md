@@ -238,6 +238,11 @@ The values below are examples; the access-type codes are the stable codes, never
   acknowledged, 103 already required, 104 outside a DL caller's department and 105 valid, then
   `added` is [105] and `skipped` carries `not_found`, `already_acknowledged`, `already_assigned`,
   `outside_department`; given an empty list, then 400 "Select at least one employee."
+- BR-POL-004 (ISS-006): Given a document for departments 19 and 7, a department-7 employee who
+  acknowledged it and another who is pending, when the DL of 19 adds both, then both are skipped as
+  `outside_department` (never `already_acknowledged` or `already_assigned`); an Admin adding them gets
+  the real reasons
+  (`ISS_006_add_employees_never_tells_a_department_lead_about_another_departments_employee`).
 - BR-POL-004: Given the summary with no status filter, then both Acknowledged and Pending are listed.
 - BR-POL-004: Given 3 of 4 required pairs acknowledged in the caller's reach, then the tile is 75 with
   hint "3 of 4 signatures"; 1 of 3 gives 33; 2 of 3 gives 67; 1 of 8 (12.5) gives 13; nothing required
@@ -338,8 +343,9 @@ mine, detail, preview and download are `no-store`.
 | GET | `dropdowns/business-units?departmentId=` | `policy.create` | Scoped picker. 200 |
 | GET | `dropdowns/employees?departmentId=&businessUnitId=` | `policy.create` | Scoped picker. 200 |
 
-Add Employees skip reasons: `not_found`, `already_acknowledged`, `already_assigned`,
-`outside_department`. A race on the permission row's unique key answers the Add Employees concurrency
+Add Employees skip reasons, checked in this order: `not_found` (unknown id or no department),
+`outside_department` (callers without All reach only; before anything that describes the employee, ISS-006),
+`not_found` (inactive), `already_acknowledged`, `already_assigned`. A race on the permission row's unique key answers the Add Employees concurrency
 text; any other unique violation stays the generic 409 (`BR_POL_004_add_employees_maps_only_its_own_unique_key_race`).
 
 ## Dependencies on other modules

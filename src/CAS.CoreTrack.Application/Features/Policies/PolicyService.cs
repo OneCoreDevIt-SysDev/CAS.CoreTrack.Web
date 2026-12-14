@@ -315,11 +315,15 @@ public sealed class PolicyService(
 		{
 			// BR-POL-004 / ruling R9, in this order. An employee HRIS gives no department cannot be assigned
 			// (DepartmentId is NOT NULL), so it is not_found like an unknown one.
+			// ISS-006: for a caller without All reach, outside_department (ruling R2) comes before every reason that
+			// describes the employee (active, acknowledged, assigned), so a Department Lead never learns anything
+			// about an employee outside their department.
 			var reason =
-				!people.TryGetValue(employeeId, out var person) || !person.IsActive || person.DepartmentId is null ? PolicySkipReasons.NotFound
+				!people.TryGetValue(employeeId, out var person) || person.DepartmentId is null ? PolicySkipReasons.NotFound
+				: ownDepartment is { } own && person.DepartmentId != own ? PolicySkipReasons.OutsideDepartment
+				: !person.IsActive ? PolicySkipReasons.NotFound
 				: acknowledged.Contains(employeeId) ? PolicySkipReasons.AlreadyAcknowledged
 				: required.Contains(employeeId) ? PolicySkipReasons.AlreadyAssigned // covered by a department / team row too
-				: ownDepartment is { } own && person.DepartmentId != own ? PolicySkipReasons.OutsideDepartment // ruling R2
 				: null;
 			if (reason is not null)
 			{
