@@ -25,7 +25,8 @@
      1  Schema
      2  Lookup                 ManagementRoles
      3  Document tables        Documents, DocumentManagementRoleMap, DocumentPermissions
-     4  Signing tables         Acknowledgments, ManagementSignatures, EmployeeAdminSignatures
+                               (+ marker TeamIdSource = 'Roster' on an EMPTY DocumentPermissions)
+     4  Signing tables        Acknowledgments, ManagementSignatures, EmployeeAdminSignatures
      5  Seed data              'Management' role
 
    Re-runnable: every CREATE and seed INSERT is guarded.
@@ -105,6 +106,33 @@
       Note   : with NO DocumentManagementRoleMap rows the app uses only the
                'Management' role (Plan 06 R6), which is "all active roles" with
                today's single seeded role.
+
+   6) pol.DocumentPermissions.TeamId = a Team Roster team   (ISS-010, 2026-12-15;
+      Manual/pol_align_2_TeamTargetsToEmployees.sql; ADR 0011 decision 8)
+      Before : TeamId held HRIS team ids (core.hris DepartmentTeams), as the old
+               portal wrote them. The record modules moved to the Team Roster
+               (ADR 0011), and the two id ranges are unrelated numbers (roster
+               team 11 is not HRIS team 11).
+      Use    : Business Unit row (TeamId set, EmployeeId NULL): TeamId is an
+               app.RosterTeams id; it requires the HRIS-active employees with an
+               active roster row on that active team.
+               Employee row: DepartmentId = the employee's HRIS department and
+               TeamId = their current active roster team (NULL when unrostered)
+               at the time of writing; the EmployeeId alone decides who is required.
+               Existing HRIS-team rows were FROZEN to specific-employee rows (the
+               team's active members at conversion time, Ralph 2026-12-15) by
+               pol_align_2 (dev / an existing database; the removed rows are kept
+               in pol.DocumentPermissions_HrisTeamBackup) and by
+               Migration/08_Policy_Migration.sql (old portal data).
+               Marker: the extended property TeamIdSource = 'Roster' on the table
+               says "TeamId holds roster ids". pol_align_2 and 08 set it; a fresh
+               build sets it below when the table is empty. pol_align_2 does
+               nothing when it is present, so 08 and pol_align_2 run in either order.
+      Improves:
+               - One meaning of "Business Unit" across CoreTrack: pickers, labels
+                 and the required set read the roster the Team Leads maintain.
+               - The conversion runs once; re-runs change nothing.
+      If not needed yet: n/a - the Policies pickers (ISS-010) store roster ids.
 
    Possible later: an AllowsEmployeeOverride flag on pol.ManagementRoles, to
    move the hard-coded rule "a per-employee admin countersignature replaces the
@@ -236,9 +264,10 @@ GO
 /* -----------------------------------------------------------------------------
    3.3 pol.DocumentPermissions  (was policy_document_permissions)
    Who must acknowledge a document. One row per audience entry:
-     Department-level : DepartmentId only
-     Team-level       : DepartmentId + TeamId
-     Employee-level   : DepartmentId + TeamId + EmployeeId
+     Department-level : DepartmentId only (HRIS department)
+     Team-level       : DepartmentId + TeamId (an app.RosterTeams id, DESIGN NOTES 6)
+     Employee-level   : DepartmentId + EmployeeId; TeamId = their roster team when
+                        written, or NULL (display only)
    ScopeLevel is computed from those columns so reports don't need to repeat
    the null checks.
    ----------------------------------------------------------------------------- */
@@ -269,6 +298,21 @@ BEGIN
 
     CREATE INDEX IX_DocumentPermissions_DepartmentId_TeamId ON pol.DocumentPermissions (DepartmentId, TeamId);
     CREATE INDEX IX_DocumentPermissions_EmployeeId          ON pol.DocumentPermissions (EmployeeId);
+END
+GO
+
+-- ISS-010 marker (DESIGN NOTES 6): TeamId holds Team Roster ids. Only an EMPTY table is marked here; an existing
+-- table with rows is converted by Manual/pol_align_2_TeamTargetsToEmployees.sql, which sets the marker itself.
+IF NOT EXISTS (SELECT 1 FROM sys.extended_properties
+               WHERE class = 1 AND major_id = OBJECT_ID(N'pol.DocumentPermissions') AND minor_id = 0
+                 AND name = N'TeamIdSource')
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pol.DocumentPermissions)
+        EXEC sys.sp_addextendedproperty @name = N'TeamIdSource', @value = N'Roster',
+             @level0type = N'SCHEMA', @level0name = N'pol',
+             @level1type = N'TABLE',  @level1name = N'DocumentPermissions';
+    ELSE
+        PRINT N'pol.DocumentPermissions has rows and no TeamIdSource marker: run Manual/pol_align_2_TeamTargetsToEmployees.sql.';
 END
 GO
 
@@ -395,7 +439,7 @@ GO
 
 
 /* =============================================================================
-   QUICK CHECK  (expect 7 tables, 1 role)
+   QUICK CHECK  (expect 7 tables, 1 role, TeamIdSource = Roster)
    ============================================================================= */
 SELECT t.name AS TableName
 FROM sys.tables t
@@ -403,4 +447,8 @@ WHERE t.schema_id = SCHEMA_ID(N'pol')
 ORDER BY t.name;
 
 SELECT RoleCode, RoleLabel, TemplatePlaceholder FROM pol.ManagementRoles;
+
+SELECT CAST(value AS NVARCHAR(100)) AS TeamIdSource
+FROM sys.extended_properties
+WHERE class = 1 AND major_id = OBJECT_ID(N'pol.DocumentPermissions') AND minor_id = 0 AND name = N'TeamIdSource';
 GO
