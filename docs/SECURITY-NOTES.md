@@ -537,6 +537,34 @@ OVR (`ovr`). Accepted, pending Ralph.
 
 ---
 
+## Plan 08 (SFR3) residuals (final review and security audit, 2026-12-15)
+
+SFR3 Analytics (`sfr3`). Fixed in the final fix wave: the Notes KPI overflow that made the dashboard
+answer 500 (values capped below 1e12, overflow-safe rounding), quadratic Notes and tier patterns,
+formula calculation on import (stored results only), a 50 MB unpacked budget, a 100,000-row cap, one
+import at a time (409), a 2,000-character Notes cap, a 1,000-issue cap on `ErrorsJson`, the self-link
+(409) and `.csv` on the Sfr3Import purpose. Accepted, pending Ralph:
+
+- **L2 (Low, accepted, ruling R26): search terms travel in the query string.** The two data lists and
+  the import history take `search` (names, teams, file names) as a GET parameter, so it is written to
+  the IIS request log. Same as every other DataTable in CoreTrack; no record content beyond what the
+  caller typed.
+- **Perf watch: the dashboard loads every current row per request.** `GET /api/sfr3/dashboard` reads
+  all `IsCurrent = 1` rows of both tables (no projection, no cache) and re-parses every Note. Bounded
+  now (Notes 2,000 characters, linear patterns), but it grows with history. Measure on dev (row
+  counts, JSON size, response time) before release; a cache or a period window is the next step.
+- **Link race (accepted, ruling R26): last write wins.** Two Admin, OM or BPM users linking the same
+  unmatched row at the same moment both pass the "still unmatched" check and the later save wins. The
+  generic repository has no conditional update, so the re-check is not trivial; the window is
+  milliseconds and both links are deliberate.
+- **The one-import gate is per process.** `Sfr3ImportGate` is a singleton; with a web garden or a
+  farm each worker has its own gate, so the bound is per worker.
+- **Dependency audit not run.** `dotnet list package --vulnerable` and `npm audit` need network
+  access and were not run in this wave (ClosedXML 0.105.0 and its packaging dependencies included).
+  Run both before release.
+
+---
+
 ## Verified clean
 
 The same review checked these and found no issue. Recorded so the work is not

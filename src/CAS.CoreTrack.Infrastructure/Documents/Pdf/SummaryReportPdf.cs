@@ -184,7 +184,8 @@ internal static partial class SummaryReportPdf
 	}
 
 	// Row tint from "Tier: Green" style notes (old GetTierColorFromNotes); null = no tint. FR Minor 2: the
-	// "tier" prefix is required, as in the client (sfr3.ts metricTone), so "entered" is not red.
+	// "tier" prefix is required, as in the client (sfr3.ts metricTone), so "entered" is not red. One separator loop only
+	// (a second "\s*" after it overlapped and backtracked quadratically over a long run of spaces).
 	internal static string? TierColor(string notes) =>
 		TierRegex().Match(notes) is { Success: true } m ? Tint(m.Groups[1].Value) : null;
 
@@ -208,5 +209,5 @@ internal static partial class SummaryReportPdf
 	[GeneratedRegex(@"Total Win Rate\s*=\s*([0-9.]+%?)", RegexOptions.IgnoreCase)] private static partial Regex TotalWinValueRegex();
 	[GeneratedRegex(@"Fair Sign Rate\s*=\s*([0-9.]+%?)", RegexOptions.IgnoreCase)] private static partial Regex FairSignValueRegex();
 	[GeneratedRegex(@"Move In Success\s*=\s*([0-9.]+%?)", RegexOptions.IgnoreCase)] private static partial Regex MoveInRegex();
-	[GeneratedRegex(@"tier[:\-\s]*\s*(red|green|yellow)", RegexOptions.IgnoreCase)] private static partial Regex TierRegex();
+	[GeneratedRegex(@"tier[:\-\s]*(red|green|yellow)", RegexOptions.IgnoreCase)] private static partial Regex TierRegex();
 }

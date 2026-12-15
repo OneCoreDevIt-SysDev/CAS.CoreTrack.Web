@@ -21,7 +21,7 @@ export const FILE_PURPOSES = {
   PolicyDocument: { extensions: ["docx"], maxBytes: 10 * MB },
   /** Allowed types are data (fmg.AllowedFileTypes, Plan 06): pass them to FileDropzone's `accept`. */
   FileManager: { extensions: [], maxBytes: 10 * MB },
-  Sfr3Import: { extensions: ["xlsx", "csv"], maxBytes: 20 * MB },
+  Sfr3Import: { extensions: ["xlsx"], maxBytes: 20 * MB },
   /** No svg: an uploaded svg served back is stored XSS. */
   AnnouncementAsset: { extensions: ["png", "jpg", "jpeg", "gif", "webp"], maxBytes: 5 * MB },
 } as const satisfies Record<string, FilePurposeRule>;

@@ -168,11 +168,24 @@ public sealed class FileStoreTests : IDisposable
 	[Fact]
 	public async Task Save_CsvWithNulBytes_IsRefused_AndTextCsvAccepted()
 	{
+		// The File Manager is the purpose that can allow csv (from its policy source); Sfr3Import is xlsx only.
+		var policy = Substitute.For<IFileTypePolicySource>();
+		policy.GetFileManagerTypesAsync(Arg.Any<CancellationToken>()).Returns([new AllowedFileType("csv")]);
+		var sut = CreateSut(policy: policy);
+		await Assert.ThrowsAsync<ValidationException>(() =>
+			sut.SaveAsync(Ms([0x41, 0x00, 0x42]), FilePurpose.FileManager, "scores.csv"));
+		var stored = await sut.SaveAsync(Ms("a,b\n1,2\n"u8.ToArray()), FilePurpose.FileManager, "scores.CSV");
+		Assert.Equal("text/csv", stored.ContentType);
+	}
+
+	[Fact]
+	public async Task BR_SFR3_006_the_Sfr3Import_purpose_takes_xlsx_only()
+	{
+		// Plan 08 ruling R5: the import refuses .csv, so the purpose does too (final security pass).
 		var sut = CreateSut();
 		await Assert.ThrowsAsync<ValidationException>(() =>
-			sut.SaveAsync(Ms([0x41, 0x00, 0x42]), FilePurpose.Sfr3Import, "scores.csv"));
-		var stored = await sut.SaveAsync(Ms("a,b\n1,2\n"u8.ToArray()), FilePurpose.Sfr3Import, "scores.CSV");
-		Assert.Equal("text/csv", stored.ContentType);
+			sut.SaveAsync(Ms("a,b\n1,2\n"u8.ToArray()), FilePurpose.Sfr3Import, "scores.csv"));
+		Assert.Equal(["xlsx"], FilePurposes.Extensions(FilePurpose.Sfr3Import));
 	}
 
 	[Theory]

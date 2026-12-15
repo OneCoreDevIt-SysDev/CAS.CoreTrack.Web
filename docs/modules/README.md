@@ -11,3 +11,4 @@ One file per module, named `<module>.md` (lowercase, kebab-case). Copy `_TEMPLAT
 | Policies | [policies.md](policies.md) | Business analyst | Plan 06 |
 | File Manager | [file-manager.md](file-manager.md) | Business analyst | Plan 06 |
 | OVR (Ops Violation Report) | [ovr.md](ovr.md) | Business analyst | Plan 07 |
+| SFR3 Analytics | [sfr3-analytics.md](sfr3-analytics.md) | Business analyst | Plan 08 |

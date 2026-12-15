@@ -49,6 +49,8 @@ export const ROUTES = {
   policyDocument: "/policies/:id",
   /** File Manager (Plan 06): Administrators only (the server refuses others with 409). The menu row already exists. */
   fileManager: "/file-manager",
+  /** SFR3 Analytic Dashboard (Plan 08): one page, the tab in `?tab=`. The menu row already exists. */
+  sfr3Analytics: "/sfr3-analytics",
   unauthorized: "/unauthorized",
 } as const;
 
@@ -80,4 +82,5 @@ export const ROUTE_TITLES: Record<string, string> = {
   "/policies": "Policies",
   "/policies/my-records": "Policy Documents",
   "/file-manager": "File Manager",
+  "/sfr3-analytics": "SFR3 Analytic Dashboard",
 };

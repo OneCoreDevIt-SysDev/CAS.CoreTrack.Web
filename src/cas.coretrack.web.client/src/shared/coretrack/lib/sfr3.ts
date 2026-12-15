@@ -88,7 +88,7 @@ export const SFR3_TONE_ROW_CLASSES: Record<Sfr3Tone, string> = {
  * metricTone("PPH: 1.4")               // → null
  */
 export function metricTone(notes: string | null | undefined): Sfr3Tone | null {
-  const tier = notes?.match(/tier[:\-\s]*\s*(red|green|yellow)/i)?.[1];
+  const tier = notes?.match(/tier[:\-\s]*(red|green|yellow)/i)?.[1];
   return tier ? (tier.toLowerCase() as Sfr3Tone) : null;
 }
 

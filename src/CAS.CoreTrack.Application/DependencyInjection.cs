@@ -44,6 +44,9 @@ public static class DependencyInjection
 		// Scope-checked file downloads (Plan 00 task 8); IFileStore itself is Infrastructure's.
 		services.AddScoped<Common.Files.IRecordFileReader, Common.Files.RecordFileReader>();
 
+		// Plan 08 ruling R26: one SFR3 import at a time per process; a singleton, so the scan above (scoped) cannot add it.
+		services.AddSingleton<Features.Sfr3.Sfr3ImportGate>();
+
 		return services;
 	}
 }

@@ -6,6 +6,7 @@ using CAS.CoreTrack.Application.Common.Text;
 using CAS.CoreTrack.Application.Features.Dashboard;
 using CAS.CoreTrack.Application.Features.FileManager;
 using CAS.CoreTrack.Application.Features.Policies;
+using CAS.CoreTrack.Application.Features.Sfr3;
 using CAS.CoreTrack.Infrastructure.Documents;
 using CAS.CoreTrack.Infrastructure.Documents.Pdf;
 using CAS.CoreTrack.Infrastructure.Files;
@@ -17,6 +18,7 @@ using CAS.CoreTrack.Infrastructure.Persistence.Repositories;
 using CAS.CoreTrack.Infrastructure.Persistence.UnitOfWork;
 using CAS.CoreTrack.Infrastructure.Records;
 using CAS.CoreTrack.Infrastructure.Services;
+using CAS.CoreTrack.Infrastructure.Sfr3;
 using CAS.CoreTrack.Infrastructure.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -102,6 +104,9 @@ public static class DependencyInjection
 		services.AddScoped<IPolicyDocumentStamper, OpenXmlPolicyDocumentStamper>();
 		// Final fix wave (security audit H1/H2/M1/L1): the package check run at upload and before every stamp.
 		services.AddSingleton<IPolicyDocumentInspector, PolicyPackageInspector>();
+
+		// Plan 08 R5: the SFR3 .xlsx reader (ClosedXML, the old portal's package). Stateless, so one shared instance.
+		services.AddSingleton<ISfr3FileParser, Sfr3FileParser>();
 
 		// Rich text (Scorecard Supervisor Comments): HtmlSanitizer, configured once, so one shared instance.
 		services.AddSingleton<IRichTextSanitizer, HtmlRichTextSanitizer>();

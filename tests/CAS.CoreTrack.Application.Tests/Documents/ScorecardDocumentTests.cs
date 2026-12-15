@@ -23,6 +23,19 @@ public sealed class ScorecardDocumentTests
 	public void BR_SCR_003_a_colour_word_without_the_tier_prefix_does_not_tint(string notes) =>
 		Assert.Null(ScorecardDocument.TierColor(notes));
 
+	[Fact]
+	public void BR_SCR_003_the_tier_pattern_stays_linear_on_a_long_space_run()
+	{
+		// "tier[:\-\s]*\s*" had two overlapping loops, quadratic over a long run of spaces with no colour after it.
+		var notes = string.Concat(Enumerable.Repeat("tier" + new string(' ', 16_000) + "x ", 4));
+		var clock = System.Diagnostics.Stopwatch.StartNew();
+		Assert.Null(ScorecardDocument.TierColor(notes));
+		clock.Stop();
+
+		Assert.True(clock.ElapsedMilliseconds < 500, $"took {clock.ElapsedMilliseconds} ms");
+		Assert.Equal("#F0FDF4", ScorecardDocument.TierColor("Tier : -  green"));
+	}
+
 	// ---- FR Minor 4: no SFR3 section at all when neither card applies (old template) ----
 
 	[Theory]
