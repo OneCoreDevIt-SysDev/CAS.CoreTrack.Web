@@ -50,7 +50,8 @@ New in CoreTrack:
 - The match source is the Team Roster's `EmployeeSystemName` (BR-SFR3-004; schema design note 2),
   a name matching two or more active roster rows is left unmatched with a note in `ErrorsJson`, and an
   unmatched row can be linked later: the link sets `EmployeeId` on that SFR3 row only and never
-  writes the roster (ruling R11).
+  writes the roster (ruling R11); a re-upload of the same row keeps the link (ruling R23); nobody links
+  a row to themselves (409, ruling R25).
 - Re-uploads keep every old copy: `IsCurrent` flag, one current row per person + period + cadence,
   in one transaction (BR-SFR3-005). The old import only inserted and doubled the figures.
 - One `ImportBatches` row per upload with the counts and the rejected rows, so a bad row is never
@@ -59,14 +60,14 @@ New in CoreTrack:
   (BR-SFR3-001, ADR 0007).
 - The analytics are computed on the server in one pure class (ruling R7) instead of in the browser.
 
-Spec versus old portal differences (all in `docs/BUSINESS-RULES.md`, open questions (bc) to (bh)):
+Spec versus old portal differences (all in `docs/BUSINESS-RULES.md`, open questions (bc) to (bi)):
 
 - The old month-grain band lets the uploaded `Color` override the score; CoreTrack bands by score
   only and shows `Color` only in the Scorecard Aggregate table (ruling R9, bc).
 - The watchlist "drop of 10" is against the last earlier period that has a score, and the Red
   streak and the period average depend on the grain (bd).
 - Matching source, duplicate names and the link behaviour (be); cadence in the re-upload key (bf); whole-file versus
-  per-row rejection and blank cadence (bg); the Notes KPIs are not in the spec (bh).
+  per-row rejection and blank cadence (bg); the Notes KPIs are not in the spec (bh); a MONTH that is not the 1st (bi).
 
 ## Main entities
 
@@ -97,7 +98,9 @@ As built (Plan 08 Task 3; `Features/Sfr3/Sfr3Importer.cs`, `Infrastructure/Sfr3/
 
 - **Whole-file 400** only for: no file, an extension other than `.xlsx` (`.csv` and `.xls` included,
   ruling R5), more than 20 MB, content that is not a ZIP or not a readable workbook, a package that
-  unpacks to more than 200 MB or holds more than 10,000 entries (zip-bomb guard), an empty worksheet,
+  unpacks to more than 50 MB or holds more than 10,000 entries (zip-bomb guard, ruling R26), a first
+  worksheet spanning more than 100,000 data rows (checked from its `dimension` before loading and from
+  its used range after; ruling R26), an empty worksheet,
   a known column header repeated, or a missing required column. Nothing is stored and no batch is
   written. The uploaded file itself is never kept (deferred, `Manual/Deferred/sfr3_align_3_FileStorage.sql`).
 - **Header row** = the first used row of the first worksheet, as in the old controllers. A header's
@@ -114,7 +117,9 @@ As built (Plan 08 Task 3; `Features/Sfr3/Sfr3Importer.cs`, `Infrastructure/Sfr3/
   empty = no score (Grey), otherwise a number from 0 to 999.999, rounded to 3 decimals away from zero
   as DECIMAL(6,3) stores it (79.9995 is stored as 80.000); an Excel error value (#N/A) in any read
   column is a rejection; a text longer than its column (NAME 300, TEAM and SUB_TEAM 500, cadence 100,
-  COLOR 50) is a rejection, so one long cell cannot fail the whole file's insert.
+  COLOR 50, NOTES 2,000 by ruling R26) is a rejection, so one long cell cannot fail the whole file's insert;
+  a formula cell is read from its SAVED result and never calculated, and a formula with no saved result
+  is a rejection like an error value (re-save the file in Excel to store the results).
 - **Duplicates within one file**: two or more rows with the same NAME (trimmed, case-insensitive),
   period and cadence: the LAST row in the file is imported, and each earlier one is rejected with a
   `Duplicate` issue naming the row kept ("Duplicate in this file: row 9 has the same NAME, MONTH and
@@ -132,14 +137,20 @@ Every upload writes one `sfr3.ImportBatches` row (BR-SFR3-006) with these counts
 | `RowsRead` | Data rows under the header that are not fully blank. Always `RowsImported + RowsRejected`. |
 | `RowsImported` | Rows this batch inserted, new or replacing a current copy; all are inserted with `IsCurrent = 1` and this `ImportBatchId`. |
 | `RowsUpdated` | Of `RowsImported`, the rows whose key (name, period, cadence; trimmed, case-insensitive) already had a current copy, which this batch set to `IsCurrent = 0`. A re-upload of identical content still counts (open question (bf)). |
-| `RowsUnmatched` | Of `RowsImported`, the rows stored with no `EmployeeId`: no active roster name matched, or two or more employees did (BR-SFR3-004). |
+| `RowsUnmatched` | Of `RowsImported`, the rows stored with no `EmployeeId`: no active roster name matched, or two or more employees did, and the replaced current copy had no employee either (BR-SFR3-004; a replaced copy's employee is carried over, ruling R23). |
 | `RowsRejected` | Rows not imported: a failed per-row check, or an earlier duplicate in the same file. |
 
-`ErrorsJson` is a JSON array (camelCase) of issues `{ row, field, message, kind }`, ordered by row:
-`kind` is `Rejected` (a failed check), `Duplicate` (an earlier row of the same key in the file; both
-counted in `RowsRejected`) or `Ambiguous` (imported, but the name matches two or more employees on the
-active roster, so it has no employee id; counted in `RowsUnmatched`). NULL when there is none. The
-import answer and `GET /api/sfr3/imports/{id}` return it as `issues`.
+`ErrorsJson` is a JSON object (camelCase) `{ total, truncated, countsByKind, issues }` (ruling R26):
+`issues` holds at most the FIRST 1,000 issues `{ row, field, message, kind }`, ordered by row; `total`
+counts every issue, `countsByKind` counts them per kind and `truncated` says whether some were left
+out. `RowsRejected` is always the true count of rejected rows, so BR-SFR3-006 holds: every rejected
+row is counted, the first 1,000 issues are listed. `kind` is `Rejected` (a failed check), `Duplicate`
+(an earlier row of the same key in the file; both counted in `RowsRejected`) or `Ambiguous` (the name
+matches two or more employees on the active roster; imported with no employee id and counted in
+`RowsUnmatched`, unless it keeps an earlier link, ruling R23). NULL when there is none. A batch written
+before the cap holds a bare JSON array of issues and still reads. The import answer and
+`GET /api/sfr3/imports/{id}` return `issues`, `issueCount`, `issueCountsByKind` and `issuesTruncated`;
+the import result shows "Showing the first 1,000 of N issues" when the list is cut.
 
 ## Lifecycle
 
@@ -149,7 +160,7 @@ There is no record lifecycle (no Pending, Completed or signature). The data move
    rejects bad rows (BR-SFR3-006), and in one transaction replaces current copies and inserts the
    new rows (BR-SFR3-005).
 2. Link: an unmatched row is linked to an employee; the employee id is set on that SFR3 row only,
-   the roster is not written (BR-SFR3-004, ruling R11).
+   the roster is not written (BR-SFR3-004, ruling R11). A re-upload of the same row keeps it (R23).
 3. Read: the dashboard and the two lists read `IsCurrent = 1` rows only.
 4. Correct: re-import the corrected row. No edit, no delete (BR-SFR3-007).
 
@@ -214,6 +225,11 @@ Real values; test names follow the ID, for example `BR_SFR3_002_Score80_IsGreen`
 - BR-SFR3-004 (ruling R11): Given the NAME "Jane Doe" and two active roster rows whose system
   names trim and compare equal to it, then the row is imported unmatched with no employee id and
   `ErrorsJson` carries a note naming the name.
+- BR-SFR3-004 (ruling R23): Given a row linked by hand and a re-upload of the same name, period and
+  cadence that the roster still does not match, then the new current copy keeps the linked employee;
+  given the roster now matches the name, then the roster's employee is stored.
+- BR-SFR3-004 (ruling R25): Given an unmatched row, when the caller links it to their own employee
+  id, then 409 and the row stays unmatched.
 - BR-SFR3-004: Given the names "Jane Doe" in one upload and "JANE DOE" in the next, then the
   analytics show one person.
 - BR-SFR3-005: Given a current Scorecard Aggregate (Jane Doe, 2026-06-01, "Monthly") with score 70
@@ -230,6 +246,11 @@ Real values; test names follow the ID, for example `BR_SFR3_002_Score80_IsGreen`
 - BR-SFR3-006: Given `performance_score` in lower case, then the column is found; given an empty
   PERFORMANCE_SCORE, then stored as no score and the row is imported.
 - BR-SFR3-006: Given fully blank rows, then they are skipped and not counted as rejected.
+- BR-SFR3-006 (ruling R26): Given 1,002 rows without TEAM and one ambiguous name, then `RowsRejected`
+  is 1,002, the first 1,000 issues are listed, `issueCount` is 1,003 and `issuesTruncated` is true.
+- BR-SFR3-006 (ruling R26): Given NOTES of 2,001 characters, a formula with no saved result, a
+  package over 50 MB unpacked or more than 100,000 data rows, then the row is rejected (the first
+  two) or the file is refused with 400 (the last two); given a second import while one runs, then 409.
 - BR-SFR3-007: Given any imported row, then no edit or delete endpoint exists (404 or 405).
 
 ## Roles and permissions
@@ -255,12 +276,12 @@ Plan 08 rulings R1, R6, R7, R11. Built in Task 3 (`Sfr3Controller`, `Sfr3ImportS
 
 | Method | Route | Permission | Purpose |
 |--------|-------|------------|---------|
-| POST | `/api/sfr3/imports/metrics` | `sfr3.create` | Upload the Performance Metrics `.xlsx` (multipart, field `file`, request limit 21,000,000 bytes), create the batch, answer `Sfr3ImportBatchDetailDto` (counts + `issues`) (BR-SFR3-004 to BR-SFR3-006) |
+| POST | `/api/sfr3/imports/metrics` | `sfr3.create` | Upload the Performance Metrics `.xlsx` (multipart, field `file`, request limit 21,000,000 bytes), create the batch, answer `Sfr3ImportBatchDetailDto` (counts, the first 1,000 `issues`, `issueCount`, `issueCountsByKind`, `issuesTruncated`) (BR-SFR3-004 to BR-SFR3-006). 409 "Another import is running; try again in a moment." while another import runs (ruling R26); 409 when another import saved the same rows at the same time |
 | POST | `/api/sfr3/imports/aggregates` | `sfr3.create` | Same for the Scorecard Aggregate file |
 | GET | `/api/sfr3/imports` | `sfr3.view` | Import batches, paged (`start`, `length`, `search` over file name and type, `sortColumn`, `sortDirection`), newest first by default; `importType=PERFORMANCE_METRICS` or `SCORECARD_AGGREGATES` narrows. Rows carry `importedByName` |
 | GET | `/api/sfr3/imports/{id}` | `sfr3.view` | One batch with its counts and `issues` (from `ErrorsJson`); 404 when there is none |
 | GET | `/api/sfr3/unmatched` | `sfr3.view` | Current rows with no employee id from BOTH tables, paged, newest period first; each row has `type` (`metrics` or `aggregates`) and `id` (MetricId or AggregateId), `period`, `cadence`; `type=metrics` or `type=aggregates` narrows to one table |
-| POST | `/api/sfr3/unmatched/{id}/link` | `sfr3.create` | Body `{ "type": "metrics" \| "aggregates", "employeeId": n }` (the type says which table `{id}` is in). Sets `EmployeeId` on that current row only; never writes the roster (BR-SFR3-004, R11). 404: no current row of that type and id (a retired copy included); 409: the row already has an employee, or the employee has no active `app.EmployeeRosters` row; 400: a bad type |
+| POST | `/api/sfr3/unmatched/{id}/link` | `sfr3.create` | Body `{ "type": "metrics" \| "aggregates", "employeeId": n }` (the type says which table `{id}` is in). Sets `EmployeeId` on that current row only; never writes the roster (BR-SFR3-004, R11). 404: no current row of that type and id (a retired copy included); 409: the row already has an employee, the employee is the caller (ruling R25), or the employee has no active `app.EmployeeRosters` row; 400: a bad type |
 | GET | `/api/sfr3/dropdowns/departments` | `sfr3.create` | The link's employee picker, step 1 (ruling R18): the departments of the active Team Roster teams (ADR 0011, `IRosterPickerService` under `ScopePolicies.Sfr3`, so Admin, OM and BPM reach every roster row). 403 for anyone outside Admin, OM and BPM (BR-SFR3-001), not an empty list |
 | GET | `/api/sfr3/dropdowns/business-units?departmentId=` | `sfr3.create` | Step 2: the active roster teams in that department |
 | GET | `/api/sfr3/dropdowns/employees?departmentId=&businessUnitId=` | `sfr3.create` | Step 3: the active roster members of that team who are active in HRIS, never the caller (BR-ACC-004); `businessUnitId` is required |
@@ -344,7 +365,7 @@ a half rounds UP towards +infinity (72.35 reads 72.4, -10.05 reads -10.0), appli
 | Team rank (employee dialog) | Rank among the people of the same latest team scored in the period | `EmployeeDrillDialog.jsx:46-58` |
 | Mean and volatility | Over the person's MONTHLY scores, whatever the grain: mean and population standard deviation, 1 decimal; `monthsTracked` = months with a row, `scoredMonths` = months with a score; the consistency map shows people with 2 or more scored months | `analytics.js:391-417, 693-701` |
 | Heatmap, team cards, cohort | Overview heatmap: teams by selected-period average descending (none = -1), then name. Teams tab: average descending, teams without one last, then name. Cohort: the team's people by selected-period score descending, unscored last, then name; default cohort team = the first watchlist entry's team, else the first team | `OverviewTab.jsx:21-46`; `TeamsTab.jsx:37-44`; `TrendsTab.jsx:62-66, 148-184` |
-| Notes KPIs (Deep Dives, ruling R14) | Notes split on `\|`, `;`, line breaks, and on a comma followed by another `Key:`; a `Key: value` pair counts when the value, without `%`, `$`, commas and spaces, is entirely a number. Per label and MONTH a Monthly row wins over Weekly rows (each side averaged), then the months of the period are averaged, 1 decimal (also for counts such as Points, open question (bh)). Primary KPI = the label a team reports most often (ties by name). Members are shown at their latest metric period, under the team of their latest metric row | `analytics.js:132-155, 448-588`; `DeepDivesTab.jsx:32-121` |
+| Notes KPIs (Deep Dives, ruling R14) | Notes split on `\|`, `;`, line breaks, and on a comma followed by another `Key:`; a `Key: value` pair counts when the value, without `%`, `$`, commas and spaces, is entirely a number with at most 12 digits before the point (below one trillion; an id list such as "Tickets: 4512345, 4512346" is not a KPI, final fix wave). Per label and MONTH a Monthly row wins over Weekly rows (each side averaged), then the months of the period are averaged, 1 decimal (also for counts such as Points, open question (bh)). Primary KPI = the label a team reports most often (ties by name). Members are shown at their latest metric period, under the team of their latest metric row | `analytics.js:132-155, 448-588`; `DeepDivesTab.jsx:32-121` |
 
 Ties the old code left to insertion order are broken by name (case-insensitive) so the order is stable.
 
@@ -391,7 +412,8 @@ not scoped to the selected period (`AnalyticDashboard.jsx:246-251` passes it the
 - System Settings, SFR3 Employee Details (BR-SYS-001, decision #4): the place that maintains
   employee to system-name links, built by Plan 10. The unmatched link here is separate: it sets the
   employee id on the SFR3 row only and never writes the roster (ruling R11), so the name stays
-  unmatched on the next upload until the roster holds it.
+  unmatched on the next upload of another period until the roster holds it (a re-upload of the same
+  row keeps the link, ruling R23).
 - Scorecard and Performance Evaluation read the same `IsCurrent = 1` rows for their SFR3 cards and
   freeze them (BR-SCR-003, BR-SCR-005, BR-PEV-010); a re-upload never changes a signed record
   (BR-SIG-008).
@@ -425,12 +447,12 @@ Recorded as the plan was built. Differences from the old portal are tracked in `
 - Unreadable score: the old Performance Metrics import stored a non-numeric score as no score;
   CoreTrack rejects the row (ruling R13, open question (bg)). An empty score is still no score.
 - Link picker (ruling R18): the employee list never offers the caller (BR-ACC-004), so an uploader cannot
-  link a row to themselves from the UI; another Admin, OM or BPM has to. The link endpoint itself does not
-  refuse it. The picker also needs an active roster TEAM with a department and the person active in HRIS,
-  which is narrower than the link's own check (any active `app.EmployeeRosters` row), so a person on an
-  inactive team or a team with no department can be linked only through the API.
-- The Sfr3Import file purpose (`FilePurposes`) still lists `csv` for the deferred file storage; the
-  import itself refuses `.csv` (ruling R5).
+  link a row to themselves from the UI, and the link endpoint refuses it too (409, ruling R25); another
+  Admin, OM or BPM has to link it. The picker also needs an active roster TEAM with a department and the
+  person active in HRIS, which is narrower than the link's own check (any active `app.EmployeeRosters`
+  row), so a person on an inactive team or a team with no department can be linked only through the API.
+- The Sfr3Import file purpose (`FilePurposes`, and the client's `FILE_PURPOSES`) takes `.xlsx` only, as
+  the import does (ruling R5; final security pass).
 
 ### Differences from the old portal (expect these when comparing figures)
 
@@ -465,21 +487,51 @@ Recorded as the plan was built. Differences from the old portal are tracked in `
   as equal that the in-memory key keeps apart (for example width variants). The result is a 409 that
   reads like a race ("Another SFR3 import saved the same rows at the same time ... Upload it again.")
   and repeats until the data is fixed. If it persists, look for two names that differ only in such
-  characters. Live check pending (test guide).
+  characters. Pending Ralph's live check.
 - **The link picker never lists the caller, and is narrower than the link check** (see "Link picker"
   above; ISS-015). The picker needs an active roster team with a department and an employee active in
-  HRIS; the link accepts any active `app.EmployeeRosters` row.
-- **The import has a 120 second ceiling.** The client waits 120 s. Under IIS the same figure is the
-  ANCM `requestTimeout` default, so a very large file can show "failed" in the browser while the server
-  finishes and commits. Check the batch list before uploading again. Not measured against a large real
-  file yet (test guide).
+  HRIS; the link accepts any active `app.EmployeeRosters` row other than the caller's own.
+- **Two links of the same row at once: the later one wins.** Both requests pass the "still unmatched"
+  check before either saves, so the second save overwrites the first (ruling R26 accepts it: the
+  generic repository has no conditional update, and both links are deliberate). If two people work the
+  unmatched list together, refresh it before linking. (ISS-015, `docs/SECURITY-NOTES.md`)
+- **A link survives a re-upload of the same row** (ruling R23). When the roster still does not match the
+  name, the new current copy keeps the employee of the copy it replaces; a roster match always wins.
+  The carried employee is not re-checked against the roster, so an employee matched earlier whose
+  roster row has since gone inactive stays on the re-uploaded row. The same name in ANOTHER period is
+  unmatched until the roster holds it. Open question (be).
+- **The import result lists at most 1,000 issues** (ruling R26). The tiles (Rejected, Unmatched) are
+  the true counts; the list holds the first 1,000 issues in row order and says "Showing the first
+  1,000 of N issues". Fix the listed rows and re-upload to see the rest. `ErrorsJson` stores the same
+  capped list with the total and counts by kind.
+- **Upload bounds** (ruling R26). One `.xlsx` of at most 20 MB, at most 50 MB unpacked and 100,000
+  data rows on the first worksheet (other worksheets are not read, but they count toward the 50 MB);
+  a larger file is a 400 naming the limit. NOTES over 2,000 characters reject the row. A formula is
+  read from its saved result; a workbook saved by a tool that stores formulas without results (some
+  exports) has those cells rejected, so open and save it in Excel first.
+- **One import at a time.** A second import while one is running answers 409 "Another import is
+  running; try again in a moment." at once (it does not queue). The gate is per server process: with
+  more than one IIS worker process each has its own.
+- **A Scorecard Aggregate MONTH that is not the 1st** (ruling R24, open question (bi)). The import keeps
+  the date as given, and the re-upload key is the exact date, so a row dated 2026-10-31 and one dated
+  2026-10-01 for the same person and cadence are TWO current rows for October: the dashboard counts the
+  later upload for the month, while Scorecards and Performance Evaluations read both. The data list's
+  month filter asks for the whole month (1st to last day), so both show there.
+- **Import time limit and an aborted request.** The client waits 120 s for an import. Under IIS
+  in-process hosting the ANCM `requestTimeout` does NOT apply, so the server is not cut off at 120 s;
+  when the client gives up, the browser aborts the request, `RequestAborted` cancels the token passed
+  into the parser and the transaction, and the import stops and rolls back, unless it is already
+  committing (then it is saved). Either way the browser shows "failed": check Import history before
+  uploading again. Not measured against a large real file yet; pending Ralph's live check.
 - **The uploaded file is not kept.** Only the parsed rows and the batch record (counts, `ErrorsJson`) are
   stored; file storage is deferred (`sfr3_align_3`). A re-check needs the original from the uploader.
 - **Team Leads see SFR3 numbers only in scorecards and evaluations.** The dashboard, the two lists and the
   imports are Admin, OM and BPM only (BR-SFR3-001); other roles get 403.
-- **Notes KPI overflow (open, final review).** `Sfr3NotesKpis.Parse` accepts very large numbers in `Notes`;
-  one value near 7.9e28 can overflow the average and make the dashboard answer 500 for everyone until
-  that row is re-uploaded. To be bounded in the final fix wave.
+- **Notes KPI values are capped below one trillion.** A value with more than 12 digits before the point
+  is not a KPI (an id list such as "Tickets: 4512345, 4512346" loses its commas and would read as one
+  huge number); this keeps the per-month sums from overflowing, which made the dashboard answer 500 for
+  everyone before the final fix wave. The dashboard still loads every current row of both tables per
+  request (no cache): a performance watch item (`docs/SECURITY-NOTES.md`).
 
 ## Open questions
 
@@ -488,9 +540,12 @@ The lettered items are in `docs/BUSINESS-RULES.md` under "Open questions for Ral
 - (bc) Score-only band (stand-in) versus the old stored-colour override (BR-SFR3-002).
 - (bd) What the watchlist drop and streak compare with; period averages at quarter and year grain
   (BR-SFR3-003).
-- (be) Link sets the SFR3 row only; a duplicate active roster name leaves the row unmatched;
+- (be) Link sets the SFR3 row only (a re-upload of the same row keeps it, R23); a duplicate active
+  roster name leaves the row unmatched;
   inactive employees (BR-SFR3-004).
 - (bf) Cadence in the re-upload key and in the old month de-duplication (BR-SFR3-005).
 - (bg) Whole-file or per-row rejection, blank cadence, unreadable score (BR-SFR3-006).
 - (bh) Notes KPIs are not in the spec; placed in Deep Dives, labelled "derived from Notes"
   (BR-SFR3-002, BR-SFR3-003).
+- (bi) Normalise a Scorecard Aggregate MONTH to the first of its month at import, or keep the date as
+  given (BR-SFR3-002, BR-SFR3-005).
