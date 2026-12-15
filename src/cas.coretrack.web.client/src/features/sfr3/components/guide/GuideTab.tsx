@@ -23,7 +23,7 @@ const TAB_HELP: readonly { tabs: readonly Sfr3Tab[]; text: string }[] = [
   { tabs: ["trends"], text: "Whether things are getting better or worse. Whole-history charts for the organisation and for each team, every team against the previous period, and a per-member grid for one team at a time." },
   { tabs: ["deep-dives"], text: "How a team's own operational measures are doing, separately from the score. Pick a team at the top; the figures are derived from the Notes of the Performance Metric rows." },
   { tabs: ["guide"], text: "This page: the rules, thresholds and definitions behind every figure." },
-  { tabs: ["performance-metrics", "scorecard-aggregate"], text: "The imported rows themselves, read-only. New files are imported here." },
+  { tabs: ["performance-metrics", "scorecard-aggregate"], text: "The imported rows themselves, read-only. New files are imported here; each import's result, with every row that failed, stays in Import history. Unmatched names lists the rows imported with no employee, and each can be linked to the right person." },
 ];
 
 /**

@@ -3,7 +3,7 @@ import {
 } from "@tanstack/react-query";
 import { createCrudQueries } from "@shared/api/queryFactory";
 import type { ApiError } from "@shared/api/httpClient";
-import type { DataTableResponse } from "@shared/types/api.types";
+import type { DataTableResponse, DropDownDto } from "@shared/types/api.types";
 import { sfr3Api } from "@features/sfr3/api";
 import type {
   LinkSfr3RowRequest,
@@ -103,4 +103,26 @@ export function useImportSfr3Aggregates(): UseMutationResult<Sfr3ImportBatchDeta
 export function useLinkSfr3Row(): UseMutationResult<void, ApiError, { id: number; body: LinkSfr3RowRequest }> {
   const invalidate = useInvalidateSfr3();
   return useMutation({ mutationFn: ({ id, body }) => sfr3Api.link(id, body), onSuccess: invalidate });
+}
+
+/** The link's Department picker (ruling R18); only an `sfr3.create` holder's link dialog asks for it. */
+export function useSfr3LinkDepartments(): UseQueryResult<DropDownDto[], ApiError> {
+  return useQuery({ queryKey: [...keys.all, "dropdowns", "departments"], queryFn: () => sfr3Api.getLinkDepartments() });
+}
+
+export function useSfr3LinkBusinessUnits(departmentId: number | null): UseQueryResult<DropDownDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "dropdowns", "business-units", departmentId],
+    queryFn: () => sfr3Api.getLinkBusinessUnits(departmentId as number),
+    enabled: departmentId !== null && departmentId > 0,
+  });
+}
+
+/** The roster members of one team, never the caller (BR-ACC-004): both ids are needed. */
+export function useSfr3LinkEmployees(departmentId: number | null, businessUnitId: number | null): UseQueryResult<DropDownDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "dropdowns", "employees", departmentId, businessUnitId],
+    queryFn: () => sfr3Api.getLinkEmployees(departmentId as number, businessUnitId as number),
+    enabled: departmentId !== null && departmentId > 0 && businessUnitId !== null && businessUnitId > 0,
+  });
 }

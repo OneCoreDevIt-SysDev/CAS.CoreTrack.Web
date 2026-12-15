@@ -38,6 +38,8 @@ interface DataTableProps<TData> {
   toolbar?: ReactNode;
   /** Accessible name of the search box. Default "Search". */
   searchLabel?: string;
+  /** Extra classes for a row, e.g. a tint that repeats a value shown as text in one of its cells. */
+  rowClassName?: (row: TData) => string | undefined;
 }
 
 /**
@@ -49,7 +51,7 @@ export function DataTable<TData>({
   columns, data, isLoading, total, page, pageSize,
   sortColumn, sortDirection = "asc", search, sortKeyFor,
   onSearchChange, onSort, onPageChange,
-  emptyMessage = "No records found.", toolbar, searchLabel = "Search",
+  emptyMessage = "No records found.", toolbar, searchLabel = "Search", rowClassName,
 }: DataTableProps<TData>) {
   // A resource the server does not page supplies neither handler nor page size;
   // the pager is then meaningless and the row count stands on its own.
@@ -132,7 +134,7 @@ export function DataTable<TData>({
               </TableRow>
             ) : (
               table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
+                <TableRow key={row.id} className={rowClassName?.(row.original)}>
                   {row.getVisibleCells().map((cell) => (
                     <TableCell key={cell.id}>
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}

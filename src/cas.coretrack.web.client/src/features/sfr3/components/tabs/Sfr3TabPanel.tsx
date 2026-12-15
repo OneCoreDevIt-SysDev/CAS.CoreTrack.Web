@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { SFR3_TAB_LABELS, type Sfr3AnalyticTab, type Sfr3DataTab } from "@features/sfr3/lib/tabs";
+import type { Sfr3AnalyticTab, Sfr3DataTab } from "@features/sfr3/lib/tabs";
+import { PerformanceMetricsTab, ScorecardAggregateTab } from "@features/sfr3/components/data/DataTabs";
 import { GuideTab } from "@features/sfr3/components/guide/GuideTab";
 import { DeepDivesTab } from "@features/sfr3/components/tabs/DeepDivesTab";
 import { EmployeesTab } from "@features/sfr3/components/tabs/EmployeesTab";
 import { OverviewTab } from "@features/sfr3/components/tabs/OverviewTab";
-import { PlaceholderTab } from "@features/sfr3/components/tabs/PlaceholderTab";
 import { TeamsTab } from "@features/sfr3/components/tabs/TeamsTab";
 import { TrendsTab } from "@features/sfr3/components/tabs/TrendsTab";
 import type { Sfr3DashboardDto } from "@features/sfr3/types";
@@ -31,8 +31,8 @@ const ANALYTIC: Record<Sfr3AnalyticTab, (ctx: Sfr3TabContext) => ReactNode> = {
 };
 
 const DATA: Record<Sfr3DataTab, () => ReactNode> = {
-  "performance-metrics": () => <PlaceholderTab title={SFR3_TAB_LABELS["performance-metrics"]} />,
-  "scorecard-aggregate": () => <PlaceholderTab title={SFR3_TAB_LABELS["scorecard-aggregate"]} />,
+  "performance-metrics": () => <PerformanceMetricsTab />,
+  "scorecard-aggregate": () => <ScorecardAggregateTab />,
 };
 
 export function AnalyticTabPanel({ tab, context }: { tab: Sfr3AnalyticTab; context: Sfr3TabContext }) {

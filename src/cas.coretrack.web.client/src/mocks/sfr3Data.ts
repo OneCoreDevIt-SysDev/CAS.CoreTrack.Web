@@ -105,11 +105,14 @@ const NOTES: Record<string, (i: number, p: number) => string> = {
 };
 
 /**
- * Someone with Performance Metric rows but no Scorecard Aggregate rows, last reported in Aug 2026: Deep Dives lists them
- * as a plain row (no employee dialog, `hasScoreHistory` false) marked "as of Aug 2026".
+ * People with Performance Metric rows but no Scorecard Aggregate rows: Iris Gomez, last reported in Aug 2026 (Deep Dives
+ * lists her as a plain row, `hasScoreHistory` false, "as of Aug 2026"), and an unmatched spelling of Leo Pascual.
  */
-const METRIC_ONLY: Person[] = [{ name: "Iris Gomez", team: "Leasing", subTeam: "Leasing B", base: 70, swing: 3, employeeId: 2105 }];
-const METRIC_ONLY_MONTHS = ["2026-06", "2026-07", "2026-08"];
+const METRIC_ONLY: (Person & { months: readonly string[] })[] = [
+  { name: "Iris Gomez", team: "Leasing", subTeam: "Leasing B", base: 70, swing: 3, employeeId: 2105, months: ["2026-06", "2026-07", "2026-08"] },
+  // The metrics export spells the name differently from the roster: unmatched (BR-SFR3-004), linkable from the panel.
+  { name: "Leo Pascual Jr.", team: "Collections", base: 61, swing: 4, employeeId: null, months: ["2026-09", "2026-10"] },
+];
 
 let nextMetricId = 1;
 export const METRICS: MockMetric[] = [...PEOPLE.flatMap((person, p) => {
@@ -129,7 +132,7 @@ export const METRICS: MockMetric[] = [...PEOPLE.flatMap((person, p) => {
     }] : [];
     return [monthly, ...weekly];
   });
-}), ...METRIC_ONLY.flatMap((person, p) => METRIC_ONLY_MONTHS.map((month): MockMetric => {
+}), ...METRIC_ONLY.flatMap((person, p) => person.months.map((month): MockMetric => {
   const i = MONTHS.indexOf(month as (typeof MONTHS)[number]);
   return {
     id: nextMetricId++, employeeId: person.employeeId ?? undefined, systemName: person.name, startOfPeriod: `${month}-01`,
@@ -160,5 +163,26 @@ export const BATCHES: Sfr3ImportBatchDetailDto[] = [
   },
 ];
 
+/** An active Team Roster row as the link's pickers list it (ruling R18): the roster team is the Business Unit. */
+export interface MockRosterMember { employeeId: number; name: string; team: string }
+
+/** The roster teams' department (the pickers' first step). */
+export const ROSTER_DEPARTMENT = { id: 19, name: "SFR3 Operations" } as const;
+
+/** The roster teams (Business Units), with ids. */
+export const ROSTER_TEAMS = ["Collections", "Leasing", "Move-In", "Onboarding", "Renewals", "Support"].map((name, i) => ({ id: 501 + i, name }));
+
+/**
+ * The active Team Roster: everyone matched above, two people both called Hugo Salazar (why his rows are unmatched), the
+ * roster spelling of Joy Castillo's name, and the signed-in mock user (1001), whom the picker never lists (BR-ACC-004).
+ */
+export const ROSTER: readonly MockRosterMember[] = [
+  ...PEOPLE.flatMap((p) => (p.employeeId ? [{ employeeId: p.employeeId, name: p.name, team: p.team }] : [])),
+  { employeeId: 2701, name: "Hugo Salazar", team: "Support" },
+  { employeeId: 2702, name: "Hugo Salazar", team: "Support" },
+  { employeeId: 2703, name: "Joy Castillo-Reyes", team: "Move-In" },
+  { employeeId: 1001, name: "Template Developer", team: "Support" },
+].filter((member, index, all) => all.findIndex((m) => m.employeeId === member.employeeId) === index);
+
 /** Employees on the active Team Roster that a link may name (BR-SFR3-004); anyone else answers 409. */
-export const ROSTER_EMPLOYEE_IDS: ReadonlySet<number> = new Set([...PEOPLE.flatMap((p) => (p.employeeId ? [p.employeeId] : [])), 2701, 2702]);
+export const ROSTER_EMPLOYEE_IDS: ReadonlySet<number> = new Set(ROSTER.map((member) => member.employeeId));

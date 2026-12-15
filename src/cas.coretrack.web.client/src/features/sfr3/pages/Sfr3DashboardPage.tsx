@@ -40,7 +40,7 @@ export default function Sfr3DashboardPage() {
       />
 
       <Tabs value={page.tab} onValueChange={page.changeTab}>
-        <Sfr3TabBar />
+        <Sfr3TabBar value={page.tab} />
         {ANALYTIC_TAB_KEYS.map((key) => (
           <TabsContent key={key} value={key} className="min-w-0 pt-3">
             {page.state === "ready" && dashboard ? (

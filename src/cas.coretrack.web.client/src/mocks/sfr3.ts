@@ -5,13 +5,16 @@ import type {
   LinkSfr3RowRequest, Sfr3Grain, Sfr3ImportBatchDetailDto, Sfr3ImportType, Sfr3UnmatchedRowDto,
 } from "@features/sfr3/types";
 import { MOCK_ROLE, mockUser } from "./fixtures";
-import { AGGREGATES, BATCHES, METRICS, ROSTER_EMPLOYEE_IDS, type MockAggregate, type MockMetric } from "./sfr3Data";
+import {
+  AGGREGATES, BATCHES, METRICS, ROSTER, ROSTER_DEPARTMENT, ROSTER_EMPLOYEE_IDS, ROSTER_TEAMS, type MockAggregate, type MockMetric,
+} from "./sfr3Data";
 import { buildDashboard } from "./sfr3Analytics";
 
 /**
  * Mirrors Sfr3Controller (`api/sfr3`) for UI work: the envelope, the query-string DataTableRequest of every list, the
  * dashboard for any grain and period (built by mocks/sfr3Analytics.ts), the multipart imports answering a batch with
- * its issues, the unmatched rows and the link (404 / 409 / 400), and BR-SFR3-001's two 403s. Shape only: the
+ * its issues (a file named "…missing…" answers the missing-columns 400), the unmatched rows, the link (404 / 409 / 400)
+ * and its roster pickers (ruling R18; never the mock user), and BR-SFR3-001's two 403s. Shape only: the
  * analytics formulas, the file parsing and the contract are the server's and are checked against the API.
  *
  * Roles: the full fixture role holds sfr3.view and sfr3.create (an Admin). VITE_MOCK_ROLE=hr or readonly, or an Admin
@@ -99,17 +102,25 @@ async function importFile(request: Request, importType: Sfr3ImportType) {
   const file = form.get("file");
   if (!(file instanceof File) || file.size === 0) return invalid({ File: ["Upload a file."] });
   if (!file.name.toLowerCase().endsWith(".xlsx")) return invalid({ File: ["Only .xlsx files are supported."] });
+  // A file named like "…missing…" stands in for an export without its required columns (the parser's 400).
+  if (file.name.toLowerCase().includes("missing")) {
+    return invalid({ File: [`Missing required columns: ${importType === "PERFORMANCE_METRICS" ? "START_OF_PERIOD, CADENCE" : "MONTH, SCORECARD_CADENCE"}`] });
+  }
   const batch: Sfr3ImportBatchDetailDto = {
     id: Math.max(...batches.map((b) => b.id)) + 1, importType, fileName: file.name,
-    rowsRead: 24, rowsImported: 21, rowsUpdated: 18, rowsUnmatched: 2, rowsRejected: 3,
+    rowsRead: 26, rowsImported: 21, rowsUpdated: 18, rowsUnmatched: 2, rowsRejected: 5,
     importedBy: mockUser.referenceId, importedByName: mockUser.fullName,
-    importedAt: new Date().toISOString().slice(0, 19),
+    // Manila wall-clock time without an offset, as the server sends it (ADR 0009).
+    importedAt: new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 19),
     issues: [
       { row: 5, field: "TEAM", message: "TEAM is required.", kind: "Rejected" },
       { row: 9, field: importType === "PERFORMANCE_METRICS" ? "START_OF_PERIOD" : "MONTH", message: `${importType === "PERFORMANCE_METRICS" ? "START_OF_PERIOD" : "MONTH"} 'abc' is not a date.`, kind: "Rejected" },
       { row: 9, field: "PERFORMANCE_SCORE", message: "PERFORMANCE_SCORE 'n/a' is not a number.", kind: "Rejected" },
-      { row: 14, field: "NAME", message: "Duplicate in this file: row 22 has the same NAME, MONTH and SCORECARD_CADENCE, so row 22 was imported and this row was not.", kind: "Duplicate" },
+      { row: 11, field: "PERFORMANCE_SCORE", message: "PERFORMANCE_SCORE holds the error value #DIV/0!.", kind: "Rejected" },
+      { row: 14, field: "NAME", message: `Duplicate in this file: row 22 has the same NAME, ${importType === "PERFORMANCE_METRICS" ? "START_OF_PERIOD and CADENCE" : "MONTH and SCORECARD_CADENCE"}, so row 22 was imported and this row was not.`, kind: "Duplicate" },
       { row: 17, field: "NAME", message: "'Hugo Salazar' matches 2 employees on the active Team Roster, so the row was imported without an employee. Link it from the unmatched list.", kind: "Ambiguous" },
+      { row: 20, field: "PERFORMANCE_SCORE", message: "PERFORMANCE_SCORE 1250 is outside 0 to 999.999.", kind: "Rejected" },
+      { row: 20, field: "TEAM", message: "TEAM is longer than 500 characters.", kind: "Rejected" },
     ],
   };
   batches = [batch, ...batches];
@@ -176,6 +187,26 @@ export const sfr3Handlers = [
     if (body.type === "metrics") metrics = metrics.map((m) => (m.id === id ? { ...m, employeeId: body.employeeId } : m));
     else aggregates = aggregates.map((a) => (a.id === id ? { ...a, employeeId: body.employeeId } : a));
     return ok(undefined, "Linked.");
+  }),
+
+  // The link's employee picker (ruling R18): the roster teams' department, its teams, a team's members; never the caller.
+  http.get(`${base}/dropdowns/departments`, ({ request }) => refused(request, "sfr3.create") ?? ok([ROSTER_DEPARTMENT])),
+  http.get(`${base}/dropdowns/business-units`, ({ request }) => {
+    const denied = refused(request, "sfr3.create");
+    if (denied) return denied;
+    const departmentId = Number(new URL(request.url).searchParams.get("departmentId"));
+    return ok(departmentId === ROSTER_DEPARTMENT.id ? ROSTER_TEAMS : []);
+  }),
+  http.get(`${base}/dropdowns/employees`, ({ request }) => {
+    const denied = refused(request, "sfr3.create");
+    if (denied) return denied;
+    const q = new URL(request.url).searchParams;
+    if (!q.get("businessUnitId")) return invalid({ businessUnitId: ["The businessUnitId field is required."] });
+    const team = ROSTER_TEAMS.find((t) => t.id === Number(q.get("businessUnitId")));
+    const members = Number(q.get("departmentId")) === ROSTER_DEPARTMENT.id && team
+      ? ROSTER.filter((m) => m.team === team.name && m.employeeId !== mockUser.referenceId) // BR-ACC-004
+      : [];
+    return ok(members.map((m) => ({ id: m.employeeId, name: m.name })).sort((x, y) => x.name.localeCompare(y.name) || x.id - y.id));
   }),
 
   http.get(`${base}/metrics`, ({ request }) => {

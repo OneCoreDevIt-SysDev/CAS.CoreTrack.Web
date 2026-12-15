@@ -1,6 +1,6 @@
 import { createCrudApi } from "@shared/api/crudFactory";
 import { request, requestVoid } from "@shared/api/httpClient";
-import type { DataTableResponse } from "@shared/types/api.types";
+import type { DataTableResponse, DropDownDto } from "@shared/types/api.types";
 import type {
   LinkSfr3RowRequest,
   Sfr3AggregateRowDto,
@@ -26,6 +26,12 @@ const base = "/api/sfr3";
  */
 const crud = createCrudApi<Sfr3ImportBatchDetailDto, never, never>("sfr3");
 
+/**
+ * An import parses and saves up to 20 MB of rows in one request; the shared client's 30 s default would give up on a
+ * large file the server is still importing (the batch is then saved without the user seeing its result).
+ */
+const IMPORT_TIMEOUT_MS = 120_000;
+
 /** The .xlsx in the `file` field, as `IFormFile? file` binds it. */
 function fileForm(file: File): FormData {
   const body = new FormData();
@@ -42,11 +48,11 @@ export const sfr3Api = {
 
   /** POST /imports/metrics (sfr3.create): the Performance Metrics .xlsx; answers the batch with its issues. */
   importMetrics: (file: File) =>
-    request<Sfr3ImportBatchDetailDto>({ url: `${base}/imports/metrics`, method: "POST", data: fileForm(file) }),
+    request<Sfr3ImportBatchDetailDto>({ url: `${base}/imports/metrics`, method: "POST", data: fileForm(file), timeout: IMPORT_TIMEOUT_MS }),
 
   /** POST /imports/aggregates (sfr3.create): the Scorecard Aggregate .xlsx. */
   importAggregates: (file: File) =>
-    request<Sfr3ImportBatchDetailDto>({ url: `${base}/imports/aggregates`, method: "POST", data: fileForm(file) }),
+    request<Sfr3ImportBatchDetailDto>({ url: `${base}/imports/aggregates`, method: "POST", data: fileForm(file), timeout: IMPORT_TIMEOUT_MS }),
 
   /** GET /imports: the import batches, newest first by default; `importType` narrows. */
   getBatches: (params: Sfr3ImportBatchTableRequest) =>
@@ -62,6 +68,17 @@ export const sfr3Api = {
   /** POST /unmatched/{id}/link (sfr3.create): sets EmployeeId on that row only (ruling R11). 404 / 409 / 400. */
   link: (id: number, body: LinkSfr3RowRequest) =>
     requestVoid({ url: `${base}/unmatched/${id}/link`, method: "POST", data: body }),
+
+  /** GET /dropdowns/departments (sfr3.create): the link's roster picker, ruling R18 (ADR 0011). Never lists the caller. */
+  getLinkDepartments: () => request<DropDownDto[]>({ url: `${base}/dropdowns/departments`, method: "GET" }),
+
+  /** GET /dropdowns/business-units?departmentId= (sfr3.create): the active roster teams of the department. */
+  getLinkBusinessUnits: (departmentId: number) =>
+    request<DropDownDto[]>({ url: `${base}/dropdowns/business-units`, method: "GET", params: { departmentId } }),
+
+  /** GET /dropdowns/employees?departmentId=&businessUnitId= (sfr3.create): that team's roster members, never the caller (BR-ACC-004). */
+  getLinkEmployees: (departmentId: number, businessUnitId: number) =>
+    request<DropDownDto[]>({ url: `${base}/dropdowns/employees`, method: "GET", params: { departmentId, businessUnitId } }),
 
   /** GET /metrics: the read-only Performance Metrics list (current rows, ruling R6). */
   getMetrics: (params: Sfr3RowTableRequest) =>
