@@ -33,10 +33,49 @@ public record Sfr3ImportBatchDto
 	public DateTime ImportedAt { get; init; }
 }
 
-/// <summary>A batch with its row issues (<c>ErrorsJson</c>), as the import answers it and <c>GET imports/{id}</c> shows it.</summary>
+/// <summary>
+/// A batch with its row issues (<c>ErrorsJson</c>), as the import answers it and <c>GET imports/{id}</c> shows it. Ruling
+/// R26: at most <see cref="Sfr3IssueList.MaxListed"/> issues are stored and returned (the first, in row order);
+/// <see cref="IssueCount"/> and <see cref="IssueCountsByKind"/> count them all, and <c>RowsRejected</c> stays the true
+/// count of rejected rows (BR-SFR3-006: every rejected row is counted, the first 1,000 issues are listed).
+/// </summary>
 public sealed record Sfr3ImportBatchDetailDto : Sfr3ImportBatchDto
 {
+	/// <summary>The first <see cref="Sfr3IssueList.MaxListed"/> issues, in row order.</summary>
 	public IReadOnlyList<Sfr3ImportIssueDto> Issues { get; init; } = [];
+
+	/// <summary>Every issue of the batch, listed or not.</summary>
+	public int IssueCount { get; init; }
+
+	/// <summary>Every issue of the batch by <see cref="Sfr3IssueKinds"/> (a kind with none is left out).</summary>
+	public IReadOnlyDictionary<string, int> IssueCountsByKind { get; init; } = new Dictionary<string, int>();
+
+	/// <summary>True when <see cref="IssueCount"/> is more than <see cref="Issues"/> holds.</summary>
+	public bool IssuesTruncated { get; init; }
+}
+
+/// <summary>
+/// What <c>ErrorsJson</c> stores (camelCase JSON): <c>{ total, truncated, countsByKind, issues }</c>, the issues capped at
+/// <see cref="MaxListed"/> (ruling R26). A batch written before the cap holds a bare JSON array of issues; it reads as
+/// a list of that array (see <see cref="Sfr3ImportService"/>).
+/// </summary>
+public sealed record Sfr3IssueList
+{
+	public const int MaxListed = 1_000;
+
+	public int Total { get; init; }
+	public bool Truncated { get; init; }
+	public IReadOnlyDictionary<string, int> CountsByKind { get; init; } = new Dictionary<string, int>();
+	public IReadOnlyList<Sfr3ImportIssueDto> Issues { get; init; } = [];
+
+	/// <summary>All the issues counted, the first <see cref="MaxListed"/> kept (in the order given).</summary>
+	public static Sfr3IssueList Of(IReadOnlyCollection<Sfr3ImportIssueDto> issues) => new()
+	{
+		Total = issues.Count,
+		Truncated = issues.Count > MaxListed,
+		CountsByKind = issues.GroupBy(i => i.Kind, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal),
+		Issues = issues.Take(MaxListed).ToList()
+	};
 }
 
 /// <summary>The kinds of <see cref="Sfr3ImportIssueDto"/>.</summary>

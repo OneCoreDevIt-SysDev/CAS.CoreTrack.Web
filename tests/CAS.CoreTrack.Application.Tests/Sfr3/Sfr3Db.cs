@@ -24,13 +24,15 @@ public sealed class Sfr3Db : IDisposable
 	// Roster people for the name matching (BR-SFR3-004), on top of ScorecardDb's org chart.
 	public const int Jane = 30, Retired = 31, TwinA = 32, TwinB = 33, Linkable = 34;
 
-	public Sfr3Db()
+	/// <param name="configure">Extra registrations after the defaults (e.g. a failing IEmployeeDirectory).</param>
+	public Sfr3Db(Action<IServiceCollection>? configure = null)
 	{
 		Db = new ScorecardDb(services =>
 		{
 			services.AddSingleton<ISfr3FileParser, Sfr3FileParser>();
 			// The real unit of work, with a hook that runs just before the next transaction opens (a race, deterministically).
 			services.AddScoped<IUnitOfWork>(sp => new RacingUnitOfWork(ActivatorUtilities.CreateInstance<UnitOfWork>(sp), this));
+			configure?.Invoke(services);
 		});
 		Db.Exec($"""
 			CREATE TABLE sfr3.ImportBatches (ImportBatchId INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -140,14 +142,18 @@ public static class Sfr3Xlsx
 	public static FileUpload Upload(string fileName, string[] headers, params object?[][] rows) =>
 		new(fileName, () => new MemoryStream(Bytes(headers, rows)));
 
-	public static byte[] Bytes(string[] headers, params object?[][] rows)
+	public static byte[] Bytes(string[] headers, params object?[][] rows) =>
+		BytesAt(headers, rows.Select((cells, i) => (i + 2, cells)).ToArray());
+
+	/// <summary>Like <see cref="Bytes"/>, but each row at its own sheet row number (rows in between stay empty).</summary>
+	public static byte[] BytesAt(string[] headers, params (int SheetRow, object?[] Cells)[] rows)
 	{
 		using var workbook = new XLWorkbook();
 		var sheet = workbook.AddWorksheet("Sheet1");
 		for (var c = 0; c < headers.Length; c++) sheet.Cell(1, c + 1).Value = headers[c];
-		for (var r = 0; r < rows.Length; r++)
-			for (var c = 0; c < rows[r].Length; c++)
-				sheet.Cell(r + 2, c + 1).Value = rows[r][c] switch
+		foreach (var (sheetRow, cells) in rows)
+			for (var c = 0; c < cells.Length; c++)
+				sheet.Cell(sheetRow, c + 1).Value = cells[c] switch
 				{
 					null => Blank.Value,
 					string text => text,
@@ -160,5 +166,47 @@ public static class Sfr3Xlsx
 		using var stream = new MemoryStream();
 		workbook.SaveAs(stream);
 		return stream.ToArray();
+	}
+
+	/// <summary>The first worksheet's part in the packages <see cref="Bytes"/> writes.</summary>
+	public const string SheetPart = "xl/worksheets/sheet1.xml";
+
+	/// <summary>A copy of the package with one part's text rewritten (crafted workbooks: formulas, no dimension, ...).</summary>
+	public static byte[] RewritePart(byte[] package, string part, Func<string, string> edit)
+	{
+		using var stream = new MemoryStream();
+		stream.Write(package);
+		using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Update, leaveOpen: true))
+		{
+			var entry = zip.GetEntry(part) ?? throw new InvalidOperationException($"No part {part}.");
+			string text;
+			using (var reader = new StreamReader(entry.Open())) text = reader.ReadToEnd();
+			entry.Delete();
+			using var writer = new StreamWriter(zip.CreateEntry(part).Open());
+			writer.Write(edit(text));
+		}
+		return stream.ToArray();
+	}
+
+	/// <summary>
+	/// A copy of the package whose <paramref name="part"/> DECLARES <paramref name="declared"/> uncompressed bytes (local
+	/// header and central directory) while its data still inflates to the real size: a zip bomb that understates its size.
+	/// </summary>
+	public static byte[] UnderstatePart(byte[] package, string part, uint declared)
+	{
+		var bytes = (byte[])package.Clone();
+		var name = System.Text.Encoding.UTF8.GetBytes(part);
+		var patched = 0;
+		for (var i = 0; i + 46 <= bytes.Length; i++)
+		{
+			if (BitConverter.ToUInt32(bytes, i) != 0x02014B50) continue; // central directory file header
+			var nameLength = BitConverter.ToUInt16(bytes, i + 28);
+			if (!bytes.AsSpan(i + 46, nameLength).SequenceEqual(name)) continue;
+			BitConverter.TryWriteBytes(bytes.AsSpan(i + 24), declared);
+			var local = (int)BitConverter.ToUInt32(bytes, i + 42);
+			BitConverter.TryWriteBytes(bytes.AsSpan(local + 22), declared);
+			patched++;
+		}
+		return patched == 1 ? bytes : throw new InvalidOperationException($"Found {patched} entries named {part}.");
 	}
 }

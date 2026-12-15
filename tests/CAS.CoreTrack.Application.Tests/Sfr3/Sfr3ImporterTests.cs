@@ -149,4 +149,120 @@ public sealed class Sfr3ImporterTests
 
 		Assert.Equal((Sfr3CellKind.Number, 79.99m), (cell.Kind, cell.Number!.Value));
 	}
+
+	// ---- notes length (ruling R26) -------------------------------------------------------------
+
+	[Fact]
+	public void BR_SFR3_006_notes_longer_than_2000_characters_reject_the_row()
+	{
+		Sfr3SheetRow MetricRow(int number, string notes) => Row(number,
+			("NAME", Sfr3Cell.OfText($"Person {number}")), ("START_OF_PERIOD", Sfr3Cell.OfDate(new DateOnly(2026, 6, 1))),
+			("CADENCE", Sfr3Cell.OfText("Weekly")), ("TEAM", Sfr3Cell.OfText("Alpha")), ("NOTES", Sfr3Cell.OfText(notes)));
+
+		var file = Sfr3Importer.Check(new Sfr3Sheet([
+			MetricRow(2, new string('x', Sfr3Importer.MaxNotesLength)),
+			MetricRow(3, new string('x', Sfr3Importer.MaxNotesLength + 1))]), Sfr3FileLayout.Metrics);
+
+		Assert.Equal(2_000, Sfr3Importer.MaxNotesLength);
+		Assert.Equal(2, file.Rows.Single().RowNumber);
+		var issue = file.Issues.Single();
+		Assert.Equal((3, "NOTES", Sfr3IssueKinds.Rejected), (issue.Row, issue.Field, issue.Kind));
+		Assert.Equal("NOTES is longer than 2000 characters.", issue.Message);
+	}
+
+	// ---- crafted workbooks (final security pass, ruling R26) -------------------------------------
+
+	private static Sfr3Sheet Read(byte[] bytes, CancellationToken ct = default) =>
+		new Sfr3FileParser().Read(new MemoryStream(bytes), Sfr3FileLayout.Aggregates, ct);
+
+	/// <summary>Replaces cell E2 (PERFORMANCE_SCORE of the first data row) with <paramref name="inner"/> ("{p}" = the namespace prefix).</summary>
+	private static byte[] WithScoreCell(string inner) =>
+		RewritePart(Bytes(AggregatesHeaders, Aggregate("Jane Doe", "2026-06-01", 80m)), SheetPart, xml =>
+		{
+			var replaced = System.Text.RegularExpressions.Regex.Replace(xml, @"<(\w+:)?c r=""E2""[^>]*?(/>|>.*?</\1c>)",
+				m => $"<{m.Groups[1].Value}c r=\"E2\">{inner.Replace("{p}", m.Groups[1].Value)}</{m.Groups[1].Value}c>");
+			return replaced != xml ? replaced : throw new InvalidOperationException("Cell E2 not found.");
+		});
+
+	[Fact]
+	public void BR_SFR3_006_a_formula_with_no_saved_result_is_rejected_and_never_calculated()
+	{
+		// ClosedXML calculates a formula with no stored result when its Value is read: quadratic, uncancellable CPU from a
+		// small crafted file. The reader takes the stored result only; none = an error cell, so the row is rejected.
+		var sheet = Read(WithScoreCell("<{p}f>1+2</{p}f>"));
+
+		var cell = sheet.Rows.Single().Cell("PERFORMANCE_SCORE")!;
+		Assert.Equal(Sfr3CellKind.Error, cell.Kind);
+		var issue = Sfr3Importer.Check(sheet, Sfr3FileLayout.Aggregates).Issues.Single();
+		Assert.Equal(("PERFORMANCE_SCORE", Sfr3IssueKinds.Rejected), (issue.Field, issue.Kind));
+		Assert.Contains("formula", issue.Message);
+	}
+
+	[Fact]
+	public void BR_SFR3_006_a_formula_with_a_saved_result_reads_that_result()
+	{
+		// The stored 75 is read as it is; 1+2 is not calculated.
+		var cell = Read(WithScoreCell("<{p}f>1+2</{p}f><{p}v>75</{p}v>")).Rows.Single().Cell("PERFORMANCE_SCORE")!;
+
+		Assert.Equal((Sfr3CellKind.Number, 75m), (cell.Kind, cell.Number!.Value));
+	}
+
+	[Fact]
+	public void BR_SFR3_006_the_reader_stops_when_the_request_is_cancelled()
+	{
+		using var cancelled = new CancellationTokenSource();
+		cancelled.Cancel();
+
+		Assert.ThrowsAny<OperationCanceledException>(() =>
+			Read(Bytes(AggregatesHeaders, Aggregate("Jane Doe", "2026-06-01", 80m)), cancelled.Token));
+	}
+
+	[Fact]
+	public void BR_SFR3_006_a_package_that_understates_a_part_size_is_refused()
+	{
+		// The zip-bomb budget adds the DECLARED sizes; this pins that the runtime never inflates a part past its declared
+		// size (it stops or throws), so a part that lies about its size cannot get past the budget.
+		var honest = Bytes(AggregatesHeaders, Aggregate("Jane Doe", "2026-06-01", 80m));
+		Assert.Single(Read(honest).Rows);
+
+		var refused = Assert.Throws<ValidationException>(() => Read(UnderstatePart(honest, SheetPart, 64)));
+
+		Assert.Equal(Sfr3FileParser.UnreadableMessage, refused.Errors["File"].Single());
+	}
+
+	[Fact]
+	public void BR_SFR3_006_a_package_that_unpacks_beyond_50_MB_is_refused()
+	{
+		var bytes = Bytes(AggregatesHeaders, Aggregate("Jane Doe", "2026-06-01", 80m));
+		using var stream = new MemoryStream();
+		stream.Write(bytes);
+		using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Update, leaveOpen: true))
+		using (var padding = zip.CreateEntry("xl/media/padding.bin", System.IO.Compression.CompressionLevel.Fastest).Open())
+			padding.Write(new byte[51 * 1024 * 1024]);
+
+		var refused = Assert.Throws<ValidationException>(() => Read(stream.ToArray()));
+
+		Assert.Equal(50L * 1024 * 1024, Sfr3FileParser.MaxUncompressedBytes);
+		Assert.Equal(Sfr3FileParser.TooLargeMessage, refused.Errors["File"].Single());
+	}
+
+	[Fact]
+	public void BR_SFR3_006_more_than_100000_data_rows_are_refused_naming_the_cap()
+	{
+		var first = (2, Aggregate("Jane Doe", "2026-06-01", 80m));
+		var atCap = BytesAt(AggregatesHeaders, first, (Sfr3FileParser.MaxDataRows + 1, Aggregate("Last Row", "2026-06-01", 70m)));
+		var overCap = BytesAt(AggregatesHeaders, first, (Sfr3FileParser.MaxDataRows + 2, Aggregate("Last Row", "2026-06-01", 70m)));
+		// Without the <dimension> element the cheap pre-check cannot see the size; the check after loading still does.
+		var overCapNoDimension = RewritePart(overCap, SheetPart,
+			xml => System.Text.RegularExpressions.Regex.Replace(xml, @"<(\w+:)?dimension [^>]*/>", ""));
+
+		Assert.Equal(100_000, Sfr3FileParser.MaxDataRows);
+		Assert.Equal([2, Sfr3FileParser.MaxDataRows + 1], Read(atCap).Rows.Select(r => r.RowNumber));
+		foreach (var bytes in new[] { overCap, overCapNoDimension })
+		{
+			var refused = Assert.Throws<ValidationException>(() => Read(bytes));
+			Assert.Equal(Sfr3FileParser.TooManyRowsMessage, refused.Errors["File"].Single());
+			Assert.Contains("100,000", Sfr3FileParser.TooManyRowsMessage);
+		}
+	}
 }

@@ -38,7 +38,8 @@ public sealed record Sfr3CheckedFile(int RowsRead, IReadOnlyList<Sfr3ImportRow> 
 /// PERFORMANCE_SCORE that is not a number or is outside 0 to 999.999 (what DECIMAL(6,3) holds) is rejected and listed
 /// with its spreadsheet row, field and reason; never skipped silently. A row is checked in full, so it can list more than
 /// one reason. An EMPTY score is allowed and stored as no score (the old import allowed it: <c>Sfr3Controller.cs:117-133</c>).
-/// A text longer than its column (NAME 300, TEAM and SUB_TEAM 500, cadence 100, COLOR 50) is rejected too, so one long
+/// A text longer than its column (NAME 300, TEAM and SUB_TEAM 500, cadence 100, COLOR 50; NOTES 2,000 by ruling R26, the
+/// column is NVARCHAR(MAX) but the dashboard parses every note on every request) is rejected too, so one long
 /// cell cannot fail the whole file's insert.</item>
 /// <item>Within-file duplicates (same trimmed, case-insensitive NAME + period + cadence twice in one file): the LATER row
 /// wins; each earlier one is rejected with a "Duplicate" issue naming the row kept, so one file never produces two current
@@ -54,6 +55,9 @@ public static class Sfr3Importer
 	public const int MaxTeamLength = 500;
 	public const int MaxCadenceLength = 100;
 	public const int MaxColorLength = 50;
+
+	/// <summary>Ruling R26: Notes are free text the dashboard parses on every request, so a cell is capped (a row issue beyond).</summary>
+	public const int MaxNotesLength = 2_000;
 
 	/// <summary>The longest piece of a cell echoed back in a message.</summary>
 	private const int MaxEcho = 50;
@@ -116,7 +120,7 @@ public static class Sfr3Importer
 		var team = RequiredText(row, Sfr3FileLayout.Team, MaxTeamLength, Reject);
 		var score = Score(row, Reject);
 		var subTeam = OptionalText(row, Sfr3FileLayout.SubTeam, MaxTeamLength, Reject);
-		var notes = OptionalText(row, Sfr3FileLayout.Notes, null, Reject);
+		var notes = OptionalText(row, Sfr3FileLayout.Notes, MaxNotesLength, Reject); // BR-SFR3-006, ruling R26
 		var color = OptionalText(row, Sfr3FileLayout.Color, MaxColorLength, Reject);
 
 		if (issues.Count > 0 || name is null || team is null || cadence is null || period is null) return null;

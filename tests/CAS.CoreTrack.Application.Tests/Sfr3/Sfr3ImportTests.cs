@@ -1,8 +1,11 @@
 using System.Text.Json;
+using CAS.CoreTrack.Application.Common.Access;
 using CAS.CoreTrack.Application.Common.Exceptions;
 using CAS.CoreTrack.Application.Common.Files;
 using CAS.CoreTrack.Application.Features.Sfr3;
 using CAS.CoreTrack.Application.Tests.Scorecard;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using static CAS.CoreTrack.Application.Common.Access.AccessTypeCodes;
 using static CAS.CoreTrack.Application.Tests.Sfr3.Sfr3Xlsx;
 
@@ -147,10 +150,10 @@ public sealed class Sfr3ImportTests : IDisposable
 		Assert.Contains("abc", batch.Issues[1].Message);
 
 		// The same list is stored on the batch (ErrorsJson), so it survives the response.
-		var stored = JsonSerializer.Deserialize<List<Sfr3ImportIssueDto>>(
-			_sfr3.Text($"SELECT ErrorsJson FROM sfr3.ImportBatches WHERE ImportBatchId = {batch.Id}")!,
-			new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-		Assert.Equal(batch.Issues, stored);
+		var stored = StoredIssues(batch.Id);
+		Assert.Equal(batch.Issues, stored.Issues);
+		Assert.Equal((2, false), (batch.IssueCount, batch.IssuesTruncated));
+		Assert.Equal(new Dictionary<string, int> { [Sfr3IssueKinds.Rejected] = 2 }, batch.IssueCountsByKind);
 		Assert.Equal((10, 8, 2), (
 			_sfr3.Db.Scalar($"SELECT RowsRead FROM sfr3.ImportBatches WHERE ImportBatchId = {batch.Id}"),
 			_sfr3.Db.Scalar($"SELECT RowsImported FROM sfr3.ImportBatches WHERE ImportBatchId = {batch.Id}"),
@@ -326,6 +329,135 @@ public sealed class Sfr3ImportTests : IDisposable
 		Assert.Equal((2, "NAME"), (detail.Issues.Single().Row, detail.Issues.Single().Field));
 
 		await Assert.ThrowsAsync<NotFoundException>(() => _sfr3.Imports(ScorecardDb.Admin, s => s.GetBatchAsync(999)));
+	}
+
+	// ---- final review fixes (rulings R23, R25, R26) ------------------------------------------------
+
+	/// <summary>The stored ErrorsJson: <c>{ total, truncated, countsByKind, issues }</c>.</summary>
+	private StoredIssueList StoredIssues(int batchId) => JsonSerializer.Deserialize<StoredIssueList>(
+		_sfr3.Text($"SELECT ErrorsJson FROM sfr3.ImportBatches WHERE ImportBatchId = {batchId}")!,
+		new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+	private sealed record StoredIssueList(int Total, bool Truncated, Dictionary<string, int> CountsByKind, List<Sfr3ImportIssueDto> Issues);
+
+	[Fact]
+	public async Task BR_SFR3_006_the_issue_list_keeps_the_first_1000_with_the_true_total_and_counts_by_kind()
+	{
+		// 1,002 rows without TEAM (sheet rows 2-1003), then an ambiguous name (row 1004): 1,003 issues.
+		var rows = Enumerable.Range(1, 1_002).Select(i => Metric($"Person {i}", "2026-06-01", 70m, team: null))
+			.Append(Metric("Twin Name", "2026-06-01", 70m)).ToArray();
+
+		var batch = await _sfr3.ImportMetricsAsync(Metrics(rows));
+
+		// Every rejected row is counted; the first 1,000 issues are listed (BR-SFR3-006, ruling R26).
+		Assert.Equal((1_003, 1, 1_002, 1), (batch.RowsRead, batch.RowsImported, batch.RowsRejected, batch.RowsUnmatched));
+		Assert.Equal((1_003, true, 1_000), (batch.IssueCount, batch.IssuesTruncated, batch.Issues.Count));
+		Assert.Equal(Enumerable.Range(2, 1_000), batch.Issues.Select(i => i.Row));
+		var counts = new Dictionary<string, int> { [Sfr3IssueKinds.Rejected] = 1_002, [Sfr3IssueKinds.Ambiguous] = 1 };
+		Assert.Equal(counts, batch.IssueCountsByKind);
+
+		var stored = StoredIssues(batch.Id);
+		Assert.Equal((1_003, true, 1_000), (stored.Total, stored.Truncated, stored.Issues.Count));
+		Assert.Equal(counts, stored.CountsByKind);
+
+		var detail = await _sfr3.Imports(ScorecardDb.Admin, async s => (await s.GetBatchAsync(batch.Id)).Data!);
+		Assert.Equal((1_003, true, 1_002), (detail.IssueCount, detail.IssuesTruncated, detail.RowsRejected));
+		Assert.Equal(batch.Issues, detail.Issues);
+		Assert.Equal(counts, detail.IssueCountsByKind);
+	}
+
+	[Fact]
+	public async Task BR_SFR3_006_a_batch_stored_as_a_plain_issue_array_still_reads()
+	{
+		// The shape before the cap (a bare JSON array) is read as a full, untruncated list.
+		_sfr3.Db.Exec("INSERT INTO sfr3.ImportBatches (ImportType, FileName, RowsRead, RowsRejected, ErrorsJson, ImportedBy, ImportedAt) " +
+			"VALUES ('PERFORMANCE_METRICS', 'old.xlsx', 1, 1, '[{\"row\":2,\"field\":\"TEAM\",\"message\":\"TEAM is required.\",\"kind\":\"Rejected\"}]', 1, '2026-06-01 00:00:00')");
+		var id = (int)_sfr3.Db.Scalar("SELECT MAX(ImportBatchId) FROM sfr3.ImportBatches");
+
+		var detail = await _sfr3.Imports(ScorecardDb.Admin, async s => (await s.GetBatchAsync(id)).Data!);
+
+		Assert.Equal((2, "TEAM"), (detail.Issues.Single().Row, detail.Issues.Single().Field));
+		Assert.Equal((1, false), (detail.IssueCount, detail.IssuesTruncated));
+		Assert.Equal(new Dictionary<string, int> { [Sfr3IssueKinds.Rejected] = 1 }, detail.IssueCountsByKind);
+	}
+
+	[Fact]
+	public async Task BR_SFR3_006_a_second_import_while_one_is_running_is_refused_with_409()
+	{
+		// Ruling R26: one import at a time in the process. The gate is a singleton, so holding it here is "another import".
+		await using (var other = _sfr3.Db.Request(ScorecardDb.Admin))
+		using (other.ServiceProvider.GetRequiredService<Sfr3ImportGate>().TryEnter())
+		{
+			var refused = await Assert.ThrowsAsync<ConflictException>(() =>
+				_sfr3.ImportAggregatesAsync(Aggregates(Aggregate("Jane Doe", "2026-06-01", 80m))));
+			Assert.Equal(Sfr3ImportGate.BusyMessage, refused.Message);
+			Assert.Equal(0, _sfr3.Count("ImportBatches"));
+		}
+
+		// Released: the next import runs, and an import releases the gate when it ends (even when it fails).
+		await Assert.ThrowsAsync<ValidationException>(() =>
+			_sfr3.ImportAggregatesAsync(new FileUpload("bad.xlsx", () => new MemoryStream("not a zip"u8.ToArray()))));
+		await _sfr3.ImportAggregatesAsync(Aggregates(Aggregate("Jane Doe", "2026-06-01", 80m)));
+		Assert.Equal(1, _sfr3.Count("ImportBatches"));
+	}
+
+	[Fact]
+	public async Task BR_SFR3_004_a_reupload_keeps_a_linked_employee_when_the_roster_still_has_no_match()
+	{
+		// Ruling R23: a manual link is not lost when the same row (name + period + cadence) is uploaded again.
+		await _sfr3.ImportMetricsAsync(Metrics(Metric("Nobody Known", "2026-06-01", 70m), Metric("Twin Name", "2026-06-01", 71m)));
+		foreach (var (name, employee) in new[] { ("Nobody Known", Sfr3Db.Linkable), ("Twin Name", Sfr3Db.Jane) })
+		{
+			var id = (int)_sfr3.Db.Scalar($"SELECT MetricId FROM sfr3.PerformanceMetrics WHERE SystemName = '{name}'");
+			await _sfr3.Rows(ScorecardDb.Admin, s => s.LinkAsync(id, new LinkSfr3RowRequest { Type = Sfr3RowTypes.Metrics, EmployeeId = employee }));
+		}
+
+		var again = await _sfr3.ImportMetricsAsync(Metrics(
+			Metric(" nobody KNOWN ", "2026-06-01", 75m),
+			Metric("Twin Name", "2026-06-01", 76m),
+			Metric("Nobody Known", "2026-07-01", 77m))); // a new period: nothing to carry
+
+		Assert.Equal((3, 2, 1), (again.RowsImported, again.RowsUpdated, again.RowsUnmatched));
+		Assert.Equal(Sfr3Db.Linkable, _sfr3.Db.Scalar($"SELECT EmployeeId FROM sfr3.PerformanceMetrics WHERE IsCurrent = 1 AND StartOfPeriod = '2026-06-01' AND PerformanceScore = '75.0'"));
+		Assert.Equal(Sfr3Db.Jane, _sfr3.Db.Scalar($"SELECT EmployeeId FROM sfr3.PerformanceMetrics WHERE IsCurrent = 1 AND SystemName = 'Twin Name'"));
+		Assert.Equal(1, _sfr3.Count("PerformanceMetrics", "IsCurrent = 1 AND EmployeeId IS NULL AND StartOfPeriod = '2026-07-01'"));
+		// The ambiguous name is still noted, and the note says the earlier link was kept.
+		var note = Assert.Single(again.Issues);
+		Assert.Equal((3, Sfr3IssueKinds.Ambiguous), (note.Row, note.Kind));
+		Assert.Contains("keeps the employee it was linked to", note.Message);
+	}
+
+	[Fact]
+	public async Task BR_SFR3_004_a_reupload_takes_a_new_roster_match_over_an_earlier_link()
+	{
+		await _sfr3.ImportAggregatesAsync(Aggregates(Aggregate("Late Joiner", "2026-06-01", 70m)));
+		var id = (int)_sfr3.Db.Scalar("SELECT AggregateId FROM sfr3.ScorecardAggregates WHERE SystemName = 'Late Joiner'");
+		await _sfr3.Rows(ScorecardDb.Admin, s => s.LinkAsync(id, new LinkSfr3RowRequest { Type = Sfr3RowTypes.Aggregates, EmployeeId = Sfr3Db.Linkable }));
+		_sfr3.RosterName(Sfr3Db.Jane, "Late Joiner");
+
+		var again = await _sfr3.ImportAggregatesAsync(Aggregates(Aggregate("Late Joiner", "2026-06-01", 72m)));
+
+		Assert.Equal(0, again.RowsUnmatched);
+		Assert.Equal(Sfr3Db.Jane, _sfr3.Db.Scalar("SELECT EmployeeId FROM sfr3.ScorecardAggregates WHERE IsCurrent = 1"));
+	}
+
+	[Fact]
+	public async Task BR_SFR3_006_a_committed_import_returns_its_batch_when_the_name_lookup_fails()
+	{
+		// Ruling R25 (M3): the importer's name is read after the commit; a directory failure must not turn a saved import
+		// into a 500 (the uploader would upload again).
+		using var sfr3 = new Sfr3Db(services => services.AddScoped(_ =>
+		{
+			var directory = Substitute.For<IEmployeeDirectory>();
+			directory.GetAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+				.Returns(_ => Task.FromException<EmployeeInfo?>(new InvalidOperationException("HRIS is down")));
+			return directory;
+		}));
+
+		var batch = await sfr3.ImportAggregatesAsync(Aggregates(Aggregate("Jane Doe", "2026-06-01", 80m)));
+
+		Assert.Equal((1, ScorecardDb.Admin, null), (batch.RowsImported, batch.ImportedBy, batch.ImportedByName));
+		Assert.Equal(1, sfr3.Count("ImportBatches"));
 	}
 }
 

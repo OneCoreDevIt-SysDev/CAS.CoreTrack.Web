@@ -26,7 +26,10 @@ public class Sfr3Controller(ISfr3ImportService imports, ISfr3RowService rows, IS
 	/// </summary>
 	public const long ImportRequestLimit = 21_000_000;
 
-	/// <summary>multipart/form-data with the Performance Metrics .xlsx in <c>file</c>.</summary>
+	/// <summary>
+	/// multipart/form-data with the Performance Metrics .xlsx in <c>file</c>. 409 when another import is running (ruling R26,
+	/// one at a time); 400 for an unreadable, oversized (50 MB unpacked) or over-long (100,000 rows) workbook.
+	/// </summary>
 	[HttpPost("imports/metrics")]
 	[RequestSizeLimit(ImportRequestLimit)]
 	[RequestFormLimits(MultipartBodyLengthLimit = ImportRequestLimit)]
@@ -34,7 +37,7 @@ public class Sfr3Controller(ISfr3ImportService imports, ISfr3RowService rows, IS
 	public async Task<ActionResult<ApiResponse<Sfr3ImportBatchDetailDto>>> ImportMetrics(IFormFile? file, CancellationToken ct) =>
 		Ok(await imports.ImportMetricsAsync(file.AsUpload(), ct));
 
-	/// <summary>multipart/form-data with the Scorecard Aggregate .xlsx in <c>file</c>.</summary>
+	/// <summary>multipart/form-data with the Scorecard Aggregate .xlsx in <c>file</c>; the same limits as the metrics import.</summary>
 	[HttpPost("imports/aggregates")]
 	[RequestSizeLimit(ImportRequestLimit)]
 	[RequestFormLimits(MultipartBodyLengthLimit = ImportRequestLimit)]

@@ -11,11 +11,13 @@ public interface ISfr3FileParser
 {
 	/// <summary>
 	/// The data rows under the header row. Throws <c>ValidationException</c> (400) when the content is not a readable
-	/// workbook, the worksheet is empty, a header is repeated, or a required column of <paramref name="layout"/> is
+	/// workbook, unpacks beyond the size budget, spans more than 100,000 data rows (ruling R26), the worksheet is empty, a
+	/// header is repeated, or a required column of <paramref name="layout"/> is
 	/// missing (BR-SFR3-006: the message names the missing columns). Fully blank rows (every known column blank) are left
-	/// out; every other row is returned, however bad.
+	/// out; every other row is returned, however bad. A formula is read from its stored result, never calculated (one with
+	/// none is an error cell). <paramref name="ct"/> is checked per row (OperationCanceledException).
 	/// </summary>
-	Sfr3Sheet Read(Stream content, Sfr3FileLayout layout);
+	Sfr3Sheet Read(Stream content, Sfr3FileLayout layout, CancellationToken ct = default);
 }
 
 /// <summary>

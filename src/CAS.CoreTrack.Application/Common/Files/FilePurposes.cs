@@ -17,7 +17,8 @@ public static class FilePurposes
 		// Plan 06 R7 / BR-POL-003: .docx only; a binary .doc cannot be stamped.
 		FilePurpose.PolicyDocument => new HashSet<string> { "docx" },
 		FilePurpose.FileManager => new HashSet<string>(),
-		FilePurpose.Sfr3Import => new HashSet<string> { "xlsx", "csv" },
+		// Plan 08 ruling R5: the SFR3 import reads .xlsx only, so the purpose (and its deferred file storage) takes nothing else.
+		FilePurpose.Sfr3Import => new HashSet<string> { "xlsx" },
 		// No svg: an uploaded svg served back is stored XSS.
 		FilePurpose.AnnouncementAsset => new HashSet<string> { "png", "jpg", "jpeg", "gif", "webp" },
 		_ => throw new ArgumentOutOfRangeException(nameof(purpose))

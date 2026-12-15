@@ -7,18 +7,21 @@ using CAS.CoreTrack.Application.Common.Interfaces;
 using CAS.CoreTrack.Application.Common.Models;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.App;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Sfr3;
+using Microsoft.Extensions.Logging;
 
 namespace CAS.CoreTrack.Application.Features.Sfr3;
 
 /// <summary>
 /// The two SFR3 imports (Plan 08 Task 3). One upload = one <c>sfr3.ImportBatches</c> row (BR-SFR3-006):
 /// <list type="number">
-/// <item>BR-SFR3-001: Admin, OM or BPM only (<see cref="Sfr3Access"/>), before the file is opened.</item>
+/// <item>BR-SFR3-001: Admin, OM or BPM only (<see cref="Sfr3Access"/>), before the file is opened. Then ruling R26: one
+/// import at a time in the process (<see cref="Sfr3ImportGate"/>; a second one gets 409 at once).</item>
 /// <item>The upload: <c>.xlsx</c> only (ruling R5: <c>.csv</c> is refused, it is not trivial to read the dates and quoted
 /// notes the way the export writes them), at most the Sfr3Import purpose's size, a ZIP signature. The file is not kept
 /// (deferred: Manual/Deferred/sfr3_align_3_FileStorage.sql).</item>
-/// <item>Read (<see cref="ISfr3FileParser"/>: a missing column is a 400), check every row (<see cref="Sfr3Importer"/>),
-/// match each name to the active Team Roster (BR-SFR3-004).</item>
+/// <item>Read (<see cref="ISfr3FileParser"/>: a missing column, an oversized package or more than 100,000 rows is a 400),
+/// check every row (<see cref="Sfr3Importer"/>), match each name to the active Team Roster (BR-SFR3-004); a row the roster
+/// does not match keeps the employee its replaced current copy was linked to (ruling R23).</item>
 /// <item>BR-SFR3-005: in ONE transaction, retire the current copies the file replaces (IsCurrent = 0; the interceptor
 /// stamps UpdatedBy / UpdatedAt), save that first so the filtered unique index never sees two current copies, then insert
 /// the batch and the new rows (IsCurrent = 1, ImportBatchId set). Any failure rolls the whole file back.</item>
@@ -31,7 +34,9 @@ public sealed class Sfr3ImportService(
 	ICurrentUser currentUser,
 	IDateTimeProvider clock,
 	IEmployeeDirectory directory,
-	ISfr3FileParser parser) : ISfr3ImportService
+	ISfr3FileParser parser,
+	Sfr3ImportGate gate,
+	ILogger<Sfr3ImportService> logger) : ISfr3ImportService
 {
 	public const string FileRequiredMessage = "Upload a file.";
 	public const string OnlyXlsxMessage = "Only .xlsx files are supported.";
@@ -58,6 +63,55 @@ public sealed class Sfr3ImportService(
 		SearchableColumns = [nameof(Sfr3ImportBatchDto.FileName), nameof(Sfr3ImportBatchDto.ImportType)]
 	};
 
+	/// <summary>How each table is read, keyed, created and retired (BR-SFR3-005).</summary>
+	private sealed record Sfr3Table<T>(
+		Func<List<DateOnly>, Expression<Func<T, bool>>> CurrentIn,
+		Func<T, Sfr3RowKey> KeyOf,
+		Func<T, int?> EmployeeOf,
+		Func<Sfr3ImportRow, int?, Sfr3ImportBatch, T> Create,
+		Action<T> Retire,
+		string CurrentIndex) where T : class;
+
+	private static readonly Sfr3Table<PerformanceMetric> MetricsTable = new(
+		periods => m => m.IsCurrent && periods.Contains(m.StartOfPeriod),
+		m => Sfr3RowKey.Of(m.SystemName, m.StartOfPeriod, m.Cadence),
+		m => m.EmployeeId,
+		(row, employeeId, batch) => new PerformanceMetric
+		{
+			SystemName = row.SystemName,
+			EmployeeId = employeeId,
+			Team = row.Team,
+			SubTeam = row.SubTeam,
+			StartOfPeriod = row.Period,
+			Cadence = row.Cadence,
+			PerformanceScore = row.Score,
+			Notes = row.Notes,
+			IsCurrent = true,
+			ImportBatch = batch
+		},
+		m => m.IsCurrent = false,
+		Sfr3Indexes.MetricsCurrent);
+
+	private static readonly Sfr3Table<ScorecardAggregate> AggregatesTable = new(
+		periods => a => a.IsCurrent && periods.Contains(a.Month),
+		a => Sfr3RowKey.Of(a.SystemName, a.Month, a.ScorecardCadence),
+		a => a.EmployeeId,
+		(row, employeeId, batch) => new ScorecardAggregate
+		{
+			SystemName = row.SystemName,
+			EmployeeId = employeeId,
+			Team = row.Team,
+			SubTeam = row.SubTeam,
+			Month = row.Period,
+			ScorecardCadence = row.Cadence,
+			PerformanceScore = row.Score,
+			Color = row.Color,
+			IsCurrent = true,
+			ImportBatch = batch
+		},
+		a => a.IsCurrent = false,
+		Sfr3Indexes.AggregatesCurrent);
+
 	// ---- imports -------------------------------------------------------------------------------
 
 	public Task<ApiResponse<Sfr3ImportBatchDetailDto>> ImportMetricsAsync(FileUpload? file, CancellationToken ct = default) =>
@@ -71,100 +125,93 @@ public sealed class Sfr3ImportService(
 		// BR-SFR3-001 first, and ADR 0010: ImportedBy is the caller's HRIS id.
 		var actor = await currentUser.Sfr3ActorAsync(ct);
 
+		// Ruling R26: one import at a time in the process; a second one is refused at once (409), never queued.
+		using var pass = gate.TryEnter() ?? throw new ConflictException(Sfr3ImportGate.BusyMessage);
+
 		var (fileName, content) = await ReadUploadAsync(file, ct);
 		Sfr3CheckedFile checkedFile;
 		await using (content)
-			checkedFile = Sfr3Importer.Check(parser.Read(content, layout), layout); // BR-SFR3-006
+			checkedFile = Sfr3Importer.Check(parser.Read(content, layout, ct), layout); // BR-SFR3-006
 
-		// BR-SFR3-004: match every row to the active Team Roster; an ambiguous name is noted, not guessed.
-		var (employeeOf, notes) = await MatchAsync(checkedFile.Rows, ct);
-		var issues = checkedFile.Issues.Concat(notes).OrderBy(i => i.Row).ToList();
-
-		// BR-SFR3-006: the counts (module doc, "Import counts"); RowsUpdated is set by SaveAsync.
+		// BR-SFR3-006: the counts (module doc, "Import counts"); RowsUpdated, RowsUnmatched and ErrorsJson are set by SaveAsync.
 		var batch = new Sfr3ImportBatch
 		{
 			ImportType = layout.ImportType,
 			FileName = fileName,
 			RowsRead = checkedFile.RowsRead,
 			RowsImported = checkedFile.Rows.Count,
-			RowsUnmatched = checkedFile.Rows.Count(r => employeeOf[r.RowNumber] is null),
 			RowsRejected = checkedFile.RowsRead - checkedFile.Rows.Count,
-			ErrorsJson = issues.Count == 0 ? null : JsonSerializer.Serialize(issues, Json),
 			ImportedBy = actor,
 			ImportedAt = clock.Now // ADR 0009; the batch has no audit columns, so the service sets it (D6)
 		};
 
-		if (layout == Sfr3FileLayout.Metrics)
-			await SaveAsync(batch, checkedFile.Rows,
-				periods => m => m.IsCurrent && periods.Contains(m.StartOfPeriod),
-				m => Sfr3RowKey.Of(m.SystemName, m.StartOfPeriod, m.Cadence),
-				row => new PerformanceMetric
-				{
-					SystemName = row.SystemName,
-					EmployeeId = employeeOf[row.RowNumber],
-					Team = row.Team,
-					SubTeam = row.SubTeam,
-					StartOfPeriod = row.Period,
-					Cadence = row.Cadence,
-					PerformanceScore = row.Score,
-					Notes = row.Notes,
-					IsCurrent = true,
-					ImportBatch = batch
-				},
-				m => m.IsCurrent = false, Sfr3Indexes.MetricsCurrent, ct);
-		else
-			await SaveAsync(batch, checkedFile.Rows,
-				periods => a => a.IsCurrent && periods.Contains(a.Month),
-				a => Sfr3RowKey.Of(a.SystemName, a.Month, a.ScorecardCadence),
-				row => new ScorecardAggregate
-				{
-					SystemName = row.SystemName,
-					EmployeeId = employeeOf[row.RowNumber],
-					Team = row.Team,
-					SubTeam = row.SubTeam,
-					Month = row.Period,
-					ScorecardCadence = row.Cadence,
-					PerformanceScore = row.Score,
-					Color = row.Color,
-					IsCurrent = true,
-					ImportBatch = batch
-				},
-				a => a.IsCurrent = false, Sfr3Indexes.AggregatesCurrent, ct);
+		var issues = layout == Sfr3FileLayout.Metrics
+			? await SaveAsync(batch, checkedFile, MetricsTable, ct)
+			: await SaveAsync(batch, checkedFile, AggregatesTable, ct);
 
-		var detail = Detail(batch, issues) with { ImportedByName = await NameOfAsync(actor, ct) };
+		// The import is committed: a failing name lookup must not turn it into a 500 (ruling R25).
+		var detail = Detail(batch, issues) with { ImportedByName = await NameAfterCommitAsync(actor, batch, ct) };
 		return ApiResponses.Ok(detail, $"Imported {batch.RowsImported} of {batch.RowsRead} rows.");
 	}
 
 	/// <summary>
-	/// BR-SFR3-005: retire the current copies this file replaces and insert the new rows, in one transaction. Every entity
-	/// is built BEFORE the transaction and the action only re-attaches them, so the execution strategy can re-run it after a
-	/// transient failure without tracking a second copy of anything.
+	/// BR-SFR3-004 / BR-SFR3-005 / BR-SFR3-006: match the rows, find the current copies the file replaces, carry a link
+	/// over (ruling R23), fill the batch's counts and issues, then retire and insert in one transaction. Every entity is
+	/// built BEFORE the transaction and the action only re-attaches them, so the execution strategy can re-run it after a
+	/// transient failure without tracking a second copy of anything. Returns the batch's issues (capped, ruling R26).
 	/// </summary>
-	private async Task SaveAsync<T>(
-		Sfr3ImportBatch batch,
-		IReadOnlyList<Sfr3ImportRow> rows,
-		Func<List<DateOnly>, Expression<Func<T, bool>>> currentIn,
-		Func<T, Sfr3RowKey> keyOf,
-		Func<Sfr3ImportRow, T> create,
-		Action<T> retire,
-		string currentIndex,
+	private async Task<Sfr3IssueList> SaveAsync<T>(Sfr3ImportBatch batch, Sfr3CheckedFile checkedFile, Sfr3Table<T> table,
 		CancellationToken ct) where T : class
 	{
+		var rows = checkedFile.Rows;
 		var repository = unitOfWork.Repository<T>();
+
+		// BR-SFR3-004: match every row to the active Team Roster; an ambiguous name is noted, not guessed.
+		var (employeeOf, ambiguous) = await MatchAsync(rows, ct);
 
 		// The current copies in the file's periods, then the ones whose key (person + period + cadence) the file carries.
 		// Compared in memory, trimmed and case-insensitive, as the SQL Server collation compares the unique index.
 		var periods = rows.Select(r => r.Period).Distinct().ToList();
 		var current = periods.Count == 0
 			? []
-			: await executor.ToListAsync(repository.Query().Where(currentIn(periods)), ct);
+			: await executor.ToListAsync(repository.Query().Where(table.CurrentIn(periods)), ct);
 		var keys = rows.Select(r => r.Key).ToHashSet();
-		var retiring = current.Where(c => keys.Contains(keyOf(c))).ToList();
-		var replaced = retiring.Select(keyOf).ToHashSet();
+		var retiring = current.Where(c => keys.Contains(table.KeyOf(c))).ToList();
 
-		// RowsUpdated = imported rows that replaced a current copy (module doc, "Import counts").
+		// BR-SFR3-004 / ruling R23: a row the roster does not match keeps the employee of the copy it replaces (a manual
+		// link, or an earlier match), so a re-upload never undoes a link. A roster match always wins.
+		var linkedBefore = retiring
+			.Where(c => table.EmployeeOf(c) is not null)
+			.GroupBy(table.KeyOf)
+			.ToDictionary(g => g.Key, g => table.EmployeeOf(g.First())!.Value);
+		var carried = new HashSet<int>();
+		foreach (var row in rows)
+			if (employeeOf[row.RowNumber] is null && linkedBefore.TryGetValue(row.Key, out var linked))
+			{
+				employeeOf[row.RowNumber] = linked;
+				carried.Add(row.RowNumber);
+			}
+
+		var notes = rows.Where(r => ambiguous.ContainsKey(r.RowNumber)).Select(r => new Sfr3ImportIssueDto
+		{
+			Row = r.RowNumber,
+			Field = Sfr3FileLayout.Name,
+			Kind = Sfr3IssueKinds.Ambiguous,
+			Message = carried.Contains(r.RowNumber)
+				? $"'{r.SystemName}' matches {ambiguous[r.RowNumber]} employees on the active Team Roster, so the row " +
+					"keeps the employee it was linked to before."
+				: $"'{r.SystemName}' matches {ambiguous[r.RowNumber]} employees on the active Team Roster, so the row " +
+					"was imported without an employee. Link it from the unmatched list."
+		});
+		// BR-SFR3-006 / ruling R26: every issue counted, the first 1,000 (row order) stored and returned.
+		var issues = Sfr3IssueList.Of(checkedFile.Issues.Concat(notes).OrderBy(i => i.Row).ToList());
+
+		var replaced = retiring.Select(table.KeyOf).ToHashSet();
+		// RowsUpdated = imported rows that replaced a current copy; RowsUnmatched = imported rows with no employee.
 		batch.RowsUpdated = rows.Count(r => replaced.Contains(r.Key));
-		var created = rows.Select(create).ToList();
+		batch.RowsUnmatched = rows.Count(r => employeeOf[r.RowNumber] is null);
+		batch.ErrorsJson = issues.Total == 0 ? null : JsonSerializer.Serialize(issues, Json);
+		var created = rows.Select(r => table.Create(r, employeeOf[r.RowNumber], batch)).ToList();
 
 		try
 		{
@@ -174,7 +221,7 @@ public sealed class Sfr3ImportService(
 				// are kept (never deleted); the interceptor stamps UpdatedBy / UpdatedAt and keeps CreatedBy / CreatedAt.
 				foreach (var copy in retiring)
 				{
-					retire(copy);
+					table.Retire(copy);
 					repository.Update(copy);
 				}
 				await unitOfWork.SaveChangesAsync(ct);
@@ -184,19 +231,22 @@ public sealed class Sfr3ImportService(
 				// ExecuteInTransactionAsync saves once more and commits.
 			}, ct);
 		}
-		catch (UniqueConstraintException race) when (race.Is(currentIndex))
+		catch (UniqueConstraintException race) when (race.Is(table.CurrentIndex))
 		{
 			// Two imports of the same rows raced: the later one keeps nothing (the transaction rolled back).
 			throw new ConflictException(ImportedConcurrentlyMessage, race);
 		}
+
+		return issues;
 	}
 
 	/// <summary>
 	/// BR-SFR3-004: the imported NAME, trimmed and case-insensitive, against the system name of ACTIVE
 	/// <c>app.EmployeeRosters</c> rows. One employee = a match (two active rows of the SAME employee are still one match);
-	/// two or more employees = unmatched with an "Ambiguous" note (ruling R11); none = unmatched. The roster is only read.
+	/// two or more employees = unmatched, with the number of employees for the "Ambiguous" note (ruling R11); none =
+	/// unmatched. The roster is only read.
 	/// </summary>
-	private async Task<(Dictionary<int, int?> EmployeeOf, List<Sfr3ImportIssueDto> Notes)> MatchAsync(
+	private async Task<(Dictionary<int, int?> EmployeeOf, Dictionary<int, int> Ambiguous)> MatchAsync(
 		IReadOnlyList<Sfr3ImportRow> rows, CancellationToken ct)
 	{
 		var roster = rows.Count == 0
@@ -210,22 +260,14 @@ public sealed class Sfr3ImportService(
 			.ToDictionary(g => g.Key, g => g.Select(r => r.EmployeeId).Distinct().ToList());
 
 		var employeeOf = new Dictionary<int, int?>();
-		var notes = new List<Sfr3ImportIssueDto>();
+		var ambiguous = new Dictionary<int, int>();
 		foreach (var row in rows)
 		{
 			var employees = employeesByName.GetValueOrDefault(Sfr3Importer.Normalize(row.SystemName)) ?? [];
 			employeeOf[row.RowNumber] = employees.Count == 1 ? employees[0] : null;
-			if (employees.Count > 1)
-				notes.Add(new Sfr3ImportIssueDto
-				{
-					Row = row.RowNumber,
-					Field = Sfr3FileLayout.Name,
-					Kind = Sfr3IssueKinds.Ambiguous,
-					Message = $"'{row.SystemName}' matches {employees.Count} employees on the active Team Roster, so the row " +
-						"was imported without an employee. Link it from the unmatched list."
-				});
+			if (employees.Count > 1) ambiguous[row.RowNumber] = employees.Count;
 		}
-		return (employeeOf, notes);
+		return (employeeOf, ambiguous);
 	}
 
 	private sealed record RosterName(int EmployeeId, string Name);
@@ -321,7 +363,7 @@ public sealed class Sfr3ImportService(
 
 	// ---- helpers -------------------------------------------------------------------------------
 
-	private static Sfr3ImportBatchDetailDto Detail(Sfr3ImportBatch batch, IReadOnlyList<Sfr3ImportIssueDto> issues) => new()
+	private static Sfr3ImportBatchDetailDto Detail(Sfr3ImportBatch batch, Sfr3IssueList issues) => new()
 	{
 		Id = batch.ImportBatchId,
 		ImportType = batch.ImportType,
@@ -333,25 +375,52 @@ public sealed class Sfr3ImportService(
 		RowsRejected = batch.RowsRejected,
 		ImportedBy = batch.ImportedBy,
 		ImportedAt = batch.ImportedAt,
-		Issues = issues
+		Issues = issues.Issues,
+		IssueCount = issues.Total,
+		IssueCountsByKind = issues.CountsByKind,
+		IssuesTruncated = issues.Truncated
 	};
 
-	/// <summary>The stored issues; a value this code did not write (not a JSON array of issues) reads as none.</summary>
-	private static IReadOnlyList<Sfr3ImportIssueDto> ReadIssues(string? errorsJson)
+	/// <summary>
+	/// The stored issues (<see cref="Sfr3IssueList"/>). A batch written before the cap holds a bare JSON array; it reads as
+	/// that list, capped the same way. A value this code did not write reads as none.
+	/// </summary>
+	private static Sfr3IssueList ReadIssues(string? errorsJson)
 	{
-		if (string.IsNullOrWhiteSpace(errorsJson)) return [];
+		if (string.IsNullOrWhiteSpace(errorsJson)) return Sfr3IssueList.Of([]);
 		try
 		{
-			return JsonSerializer.Deserialize<List<Sfr3ImportIssueDto>>(errorsJson, Json) ?? [];
+			return errorsJson.TrimStart().StartsWith('[')
+				? Sfr3IssueList.Of(JsonSerializer.Deserialize<List<Sfr3ImportIssueDto>>(errorsJson, Json) ?? [])
+				: JsonSerializer.Deserialize<Sfr3IssueList>(errorsJson, Json) ?? Sfr3IssueList.Of([]);
 		}
 		catch (JsonException)
 		{
-			return [];
+			return Sfr3IssueList.Of([]);
 		}
 	}
 
 	private async Task<string?> NameOfAsync(int employeeId, CancellationToken ct) =>
 		await directory.GetAsync(employeeId, ct) is { } person ? $"{person.FirstName} {person.LastName}".Trim() : null;
+
+	/// <summary>
+	/// Ruling R25 (review M3): the importer's name, read AFTER the commit, best effort. The batch is saved, so any failure
+	/// here (the directory down, the request cancelled) answers the batch without a name rather than an error that would
+	/// make the uploader upload again.
+	/// </summary>
+	private async Task<string?> NameAfterCommitAsync(int employeeId, Sfr3ImportBatch batch, CancellationToken ct)
+	{
+		try
+		{
+			return await NameOfAsync(employeeId, ct);
+		}
+		catch (Exception failure)
+		{
+			logger.LogWarning(failure, "SFR3 import batch {BatchId} was saved, but the importer's name could not be read.",
+				batch.ImportBatchId);
+			return null;
+		}
+	}
 
 	private static ValidationException Refused(string message) =>
 		new(new Dictionary<string, string[]> { [FileField] = [message] });
