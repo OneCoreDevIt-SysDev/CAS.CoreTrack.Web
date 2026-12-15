@@ -55,8 +55,14 @@ export function useLinkSfr3Form(row: Sfr3UnmatchedRowDto, onDone: () => void) {
     }
   });
 
+  /** Cancel, Escape, an outside click or the X: refused while the link is being saved, so it cannot land unseen. */
+  function close() {
+    if (link.isPending) return;
+    onDone();
+  }
+
   return {
     form, departments, businessUnits, employees, departmentId, businessUnitId,
-    changeDepartment, changeBusinessUnit, submit, failure, isSubmitting: link.isPending,
+    changeDepartment, changeBusinessUnit, submit, close, failure, isSubmitting: link.isPending,
   };
 }

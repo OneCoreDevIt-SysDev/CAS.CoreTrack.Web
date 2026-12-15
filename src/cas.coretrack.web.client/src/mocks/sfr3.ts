@@ -1,4 +1,4 @@
-import { HttpResponse, http } from "msw";
+import { HttpResponse, delay, http } from "msw";
 import type { DataTableResponse } from "@shared/types/api.types";
 import { PREVIEW_HEADER } from "@shared/coretrack/lib/preview";
 import type {
@@ -99,6 +99,7 @@ async function importFile(request: Request, importType: Sfr3ImportType) {
   const denied = refused(request, "sfr3.create");
   if (denied) return denied;
   const form = await request.formData();
+  await delay(1500); // a real import parses and matches the whole file; this keeps "Importing…" on screen in dev
   const file = form.get("file");
   if (!(file instanceof File) || file.size === 0) return invalid({ File: ["Upload a file."] });
   if (!file.name.toLowerCase().endsWith(".xlsx")) return invalid({ File: ["Only .xlsx files are supported."] });
@@ -174,6 +175,7 @@ export const sfr3Handlers = [
     const denied = refused(request, "sfr3.create");
     if (denied) return denied;
     const body = (await request.json()) as LinkSfr3RowRequest;
+    await delay(800);
     const errors: Record<string, string[]> = {};
     if (body.type !== "metrics" && body.type !== "aggregates") errors.Type = ["Type must be 'metrics' or 'aggregates'."];
     if (!(body.employeeId > 0)) errors.EmployeeId = ["'Employee Id' must be greater than '0'."];
