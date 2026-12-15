@@ -21,6 +21,7 @@ public sealed class Sfr3RowService(
 {
 	public const string AlreadyLinkedMessage = "This row already has an employee. Only an unmatched row can be linked.";
 	public const string NotOnRosterMessage = "The employee is not on the active Team Roster.";
+	public const string SelfLinkMessage = "You cannot link a row to yourself. Ask another Administrator, Operations Manager or Business Process Manager.";
 
 	// Sorting and searching run on the DTOs' members (BuildProjectedAsync); search names string members only.
 	private static readonly DataTableOptions MetricOptions = new()
@@ -177,12 +178,15 @@ public sealed class Sfr3RowService(
 	/// <summary>
 	/// BR-SFR3-004 / ruling R11: sets EmployeeId on that one CURRENT row of the named table. The row must still be unmatched
 	/// (409 otherwise: a matched row's employee is not edited by hand, BR-SFR3-007) and the employee must have an ACTIVE
-	/// Team Roster row (409: a missing or inactive reference). Other rows with the same name and the roster are untouched,
-	/// so the name stays unmatched on the next upload until the roster holds it.
+	/// Team Roster row (409: a missing or inactive reference) other than the caller (409, ruling R25). Two links of the same
+	/// row at the same moment both pass the check and the later save wins (accepted, ruling R26; module doc gotcha). Other
+	/// rows with the same name and the roster are untouched,
+	/// so the name stays unmatched on the next upload of ANOTHER period until the roster holds it; a re-upload of the same
+	/// row keeps the link (ruling R23).
 	/// </summary>
 	public async Task<ApiResponse> LinkAsync(int id, LinkSfr3RowRequest request, CancellationToken ct = default)
 	{
-		await currentUser.Sfr3ActorAsync(ct); // BR-SFR3-001; ADR 0010: a write needs an HRIS id
+		var actor = await currentUser.Sfr3ActorAsync(ct); // BR-SFR3-001; ADR 0010: a write needs an HRIS id
 		var type = KnownTypeOrNull(request.Type)
 			?? throw new ValidationException(new Dictionary<string, string[]>
 			{
@@ -193,14 +197,14 @@ public sealed class Sfr3RowService(
 		{
 			var row = await unitOfWork.Repository<PerformanceMetric>().GetTrackedAsync(m => m.MetricId == id && m.IsCurrent, ct)
 				?? throw NotFoundException.For("Sfr3PerformanceMetric", id);
-			await EnsureLinkableAsync(row.EmployeeId, request.EmployeeId, ct);
+			await EnsureLinkableAsync(row.EmployeeId, request.EmployeeId, actor, ct);
 			row.EmployeeId = request.EmployeeId;
 		}
 		else
 		{
 			var row = await unitOfWork.Repository<ScorecardAggregate>().GetTrackedAsync(a => a.AggregateId == id && a.IsCurrent, ct)
 				?? throw NotFoundException.For("Sfr3ScorecardAggregate", id);
-			await EnsureLinkableAsync(row.EmployeeId, request.EmployeeId, ct);
+			await EnsureLinkableAsync(row.EmployeeId, request.EmployeeId, actor, ct);
 			row.EmployeeId = request.EmployeeId;
 		}
 
@@ -208,9 +212,12 @@ public sealed class Sfr3RowService(
 		return ApiResponses.Ok("Linked.");
 	}
 
-	private async Task EnsureLinkableAsync(int? current, int employeeId, CancellationToken ct)
+	private async Task EnsureLinkableAsync(int? current, int employeeId, int actor, CancellationToken ct)
 	{
 		if (current is not null) throw new ConflictException(AlreadyLinkedMessage);
+		// BR-SFR3-004, in the spirit of BR-ACC-004 (ruling R25): nobody links an SFR3 row to themselves; the picker never
+		// offers the caller, and the endpoint refuses it too.
+		if (employeeId == actor) throw new ConflictException(SelfLinkMessage);
 		// BR-SFR3-004: the same source as the import's match, an ACTIVE app.EmployeeRosters row (read only).
 		if (!await unitOfWork.Repository<EmployeeRoster>().ExistsAsync(r => r.EmployeeId == employeeId && r.IsActive, ct))
 			throw new ConflictException(NotOnRosterMessage);
@@ -221,7 +228,7 @@ public sealed class Sfr3RowService(
 	// The Team Roster pickers (ADR 0011) as the record modules use them, under ScopePolicies.Sfr3: Admin, OM and BPM reach
 	// every active roster row on an active team (the link itself accepts any active roster row), everyone else none.
 	// BR-SFR3-001 first, so a caller outside Admin, OM and BPM gets 403 rather than an empty list. The picker never offers
-	// the caller (BR-ACC-004), so nobody can link a row to themselves from the UI; the link endpoint does not refuse it.
+	// the caller (BR-ACC-004), and the link endpoint refuses a self-link with 409 (ruling R25).
 
 	public async Task<ApiResponse<List<DropDownDto>>> GetLinkDepartmentsAsync(CancellationToken ct = default)
 	{

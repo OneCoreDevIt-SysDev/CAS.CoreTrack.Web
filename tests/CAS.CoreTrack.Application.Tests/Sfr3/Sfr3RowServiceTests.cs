@@ -37,6 +37,21 @@ public sealed class Sfr3RowServiceTests : IDisposable
 	}
 
 	[Fact]
+	public async Task BR_SFR3_004_linking_a_row_to_yourself_is_refused_with_409()
+	{
+		// BR-ACC-004 spirit (ruling R25): the picker never lists the caller, and the endpoint now refuses it too.
+		_sfr3.RosterName(ScorecardDb.Admin, "The Admin");
+		await _sfr3.ImportMetricsAsync(Metrics(Metric("Unknown Person", "2026-06-01", 72m)));
+		var id = (int)_sfr3.Db.Scalar("SELECT MetricId FROM sfr3.PerformanceMetrics");
+
+		var refused = await Assert.ThrowsAsync<ConflictException>(() => Rows(s =>
+			s.LinkAsync(id, new LinkSfr3RowRequest { Type = Sfr3RowTypes.Metrics, EmployeeId = ScorecardDb.Admin })));
+
+		Assert.Equal(Sfr3RowService.SelfLinkMessage, refused.Message);
+		Assert.Equal(1, _sfr3.Count("PerformanceMetrics", "EmployeeId IS NULL"));
+	}
+
+	[Fact]
 	public async Task BR_SFR3_004_link_refuses_an_employee_not_on_the_active_roster_a_linked_row_and_an_unknown_id()
 	{
 		await _sfr3.ImportMetricsAsync(Metrics(Metric("Unknown Person", "2026-06-01", 72m), Metric("Jane Doe", "2026-06-01", 80m)));
