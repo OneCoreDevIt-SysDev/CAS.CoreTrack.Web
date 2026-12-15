@@ -50,6 +50,7 @@ detail stays in the doc that owns it:
 | ISS-009 | 2026-12-09 | Deployment, access | Deployment | **Re-run the Team Roster coverage check on .3 after the go-live migration.** Once ISS-001's fix ships, nobody can pick or create a record about an employee with no active roster row. `cas.coretrack` on .3 is not in use yet, so the check was run on .4 only (C1 = 20 unrostered operations employees; C2–C7 = 0). Ralph runs `references/database/Manual/iss001_check_01_RosterCoverage.sql` on .3 after the production migration; C1, C3 and C6 must be 0 or accepted, and C2, C4, C5 and C7 reviewed, before users get the new pickers. | Open | ISS-001; `docs/modules/access.md` "ISS-001 roster coverage"; the script is on branch `fix/iss-001-roster-pickers` until merged |
 | ISS-014 | 2026-12-15 | SFR3 Analytics | Old-portal difference | **Dashboard figures differ from the old portal for the same month.** The old portal counted every uploaded copy of a row; CoreTrack counts the current copy only (BR-SFR3-005). Also: the stored `Color` no longer overrides the score band (R9), the default period is not after today, a 9.95 drop reads -9.9 (listed only from -10.0), and Notes KPIs and per-row import rejection are new. Deliberate; recorded so a comparison is not mistaken for a defect. | Open | `docs/modules/sfr3-analytics.md` "Known gotchas"; open questions (bc), (bf), (bg), (bh); the one-month comparison is pending Ralph's live check |
 | ISS-015 | 2026-12-15 | SFR3 Analytics | Design gap | **The unmatched-link picker is narrower than the link check.** The picker lists active roster members of a team with a department who are active in HRIS, and never the caller. The link accepts any active `app.EmployeeRosters` row except the caller's own (a self-link answers 409 since the final fix wave, ruling R25). A person on an inactive team or a team without a department can be linked only through the API. Also: two links of the same row at the same moment both pass the "still unmatched" check and the later save wins (accepted, ruling R26; no conditional update on the generic repository). | Needs decision | `docs/modules/sfr3-analytics.md` "Known gotchas", rulings R18, R25, R26; `docs/SECURITY-NOTES.md` "Plan 08 (SFR3) residuals" |
+| ISS-017 | 2026-12-16 | Trainee Attendance | Old-portal difference | **Trainee Attendance behaves differently from the old portal's EVR module.** Deliberate, recorded so a side-by-side comparison is not mistaken for a defect: no CWD policy or CWD EVRs (R2); detection only on demand, no daily scheduler (R5); memos rendered on demand, never stored (R6); an out-of-scope EVR answers 404 where the old portal answered 403, and a refused action on a visible EVR answers 409; OM and BPM reach every department where the old Manager role saw only their own; team reach uses the Team Roster where the old module used the HRIS team; the Level 4 alert is branded CoreTrack and shares the old setting `EvrLevel4AlertRecipients`; `evr.note` and `evr.team` are not granted to OM and BPM; HR has no `evr.*` grant (decision #2) where the old HR role read every EVR page. | Needs decision | `docs/modules/trainee-attendance.md` "Carried over vs new"; open questions (f), (bj) to (bv) |
 
 ## Undecided open questions
 
@@ -106,6 +107,19 @@ there, and record the decision there; then remove the line here.
 | (ay) | OVR | BR-OVR-003 | Label of the fourth write-up |
 | (ba) | OVR | BR-OVR-006 | Settings screen maintains the cascade maps |
 | (bb) | OVR | BR-OVR-008 | Decision #26 (live sanction list) unanswered |
+| (bj) | Trainee Attendance | BR-EVR-003, 005 | Detection runs on demand only; the old daily scheduler is not ported (Plan 12) |
+| (bk) | Trainee Attendance | BR-EVR-002, 004 | Memo rendered on demand; migrated memo paths ignored; issue gate kept? |
+| (bl) | Trainee Attendance | BR-EVR-003 | CWD policy out of scope; old CWD EVRs have no home in the schema |
+| (bm) | Trainee Attendance | BR-EVR-001 | HR: spec says view only, grants (D2) give none, old portal gave read-only |
+| (bn) | Trainee Attendance | BR-EVR-001 | OM and BPM reach all records; the old portal limited them to their department |
+| (bo) | Trainee Attendance | BR-EVR-008, 003, 004 | Detection deletes superseded DRAFT- drafts; revert/void delete signatures; DRAFT numbers repeat |
+| (bp) | Trainee Attendance | BR-EVR-003 | `DraftOnSameLevelOccurrence` is stored but never read |
+| (bq) | Trainee Attendance | BR-EVR-006 | Rule set choice order, mapped-department fallback, and who maintains the campaign map |
+| (br) | Trainee Attendance | BR-EVR-004, 002, 001 | Head is whoever is named; team lead cancels Issued only; effective-lead reach |
+| (bs) | Trainee Attendance | BR-ACC-007 | What an EVR adds to Home's "Awaiting your signature" |
+| (bt) | Trainee Attendance | BR-EVR-001 | Agent reach; senior-staff overlay and no-self-records not applied to EVRs |
+| (bu) | Trainee Attendance | BR-EVR-002, 005 | Cancel "at any step"; Level 4 recipients shared with the old portal |
+| (bv) | Trainee Attendance | BR-EVR-001, 007 | Team reach and filters use the Team Roster, not the HRIS team |
 
 Decided and not listed: (j), (k), (m), (af), (az).
 
