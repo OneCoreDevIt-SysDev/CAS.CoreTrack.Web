@@ -104,11 +104,11 @@ export function TopPerformerTable({ rows, onOpen }: { rows: readonly Sfr3Employe
   );
 }
 
-/** Most improved / steepest declines: name, team, delta. */
-export function MoverTable({ rows, deltaLabel, onOpen }: {
-  rows: readonly Sfr3EmployeeRankDto[]; deltaLabel: string; onOpen: (key: string) => void;
+/** Most improved / steepest declines: name, team, delta. `emptyText` says why there is nobody, as the sibling tables do. */
+export function MoverTable({ rows, deltaLabel, emptyText, onOpen }: {
+  rows: readonly Sfr3EmployeeRankDto[]; deltaLabel: string; emptyText: string; onOpen: (key: string) => void;
 }) {
-  if (rows.length === 0) return <Empty text="—" />;
+  if (rows.length === 0) return <Empty text={emptyText} />;
   return (
     <WindowTable head={<><th className={TH}>Employee</th><th className={TH}>Team</th><th className={cn(TH, "text-right")}>{deltaLabel}</th></>}>
       {rows.map((row) => (

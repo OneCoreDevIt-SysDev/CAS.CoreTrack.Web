@@ -104,8 +104,15 @@ const NOTES: Record<string, (i: number, p: number) => string> = {
   Collections: (i, p) => `Win Rate: ${38 + ((i + p) % 6)}% | Calls: ${200 + ((i * 7 + p) % 40)}`,
 };
 
+/**
+ * Someone with Performance Metric rows but no Scorecard Aggregate rows, last reported in Aug 2026: Deep Dives lists them
+ * as a plain row (no employee dialog, `hasScoreHistory` false) marked "as of Aug 2026".
+ */
+const METRIC_ONLY: Person[] = [{ name: "Iris Gomez", team: "Leasing", subTeam: "Leasing B", base: 70, swing: 3, employeeId: 2105 }];
+const METRIC_ONLY_MONTHS = ["2026-06", "2026-07", "2026-08"];
+
 let nextMetricId = 1;
-export const METRICS: MockMetric[] = PEOPLE.flatMap((person, p) => {
+export const METRICS: MockMetric[] = [...PEOPLE.flatMap((person, p) => {
   const notes = NOTES[person.team];
   if (!notes) return [];
   return MONTHS.slice(6).flatMap((month, j) => {
@@ -122,7 +129,14 @@ export const METRICS: MockMetric[] = PEOPLE.flatMap((person, p) => {
     }] : [];
     return [monthly, ...weekly];
   });
-});
+}), ...METRIC_ONLY.flatMap((person, p) => METRIC_ONLY_MONTHS.map((month): MockMetric => {
+  const i = MONTHS.indexOf(month as (typeof MONTHS)[number]);
+  return {
+    id: nextMetricId++, employeeId: person.employeeId ?? undefined, systemName: person.name, startOfPeriod: `${month}-01`,
+    cadence: "Monthly", performanceScore: scoreFor(person, i, p), team: person.team, subTeam: person.subTeam,
+    notes: NOTES[person.team](i, p + 7), importBatchId: 1, isCurrent: true,
+  };
+}))];
 
 /** The two batches the fixtures came from (BR-SFR3-006 counts; RowsRead = imported + rejected). */
 export const BATCHES: Sfr3ImportBatchDetailDto[] = [

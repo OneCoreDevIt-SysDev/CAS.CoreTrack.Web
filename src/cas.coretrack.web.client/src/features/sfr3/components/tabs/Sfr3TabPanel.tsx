@@ -1,9 +1,12 @@
 import type { ReactNode } from "react";
 import { SFR3_TAB_LABELS, type Sfr3AnalyticTab, type Sfr3DataTab } from "@features/sfr3/lib/tabs";
+import { GuideTab } from "@features/sfr3/components/guide/GuideTab";
+import { DeepDivesTab } from "@features/sfr3/components/tabs/DeepDivesTab";
 import { EmployeesTab } from "@features/sfr3/components/tabs/EmployeesTab";
 import { OverviewTab } from "@features/sfr3/components/tabs/OverviewTab";
 import { PlaceholderTab } from "@features/sfr3/components/tabs/PlaceholderTab";
 import { TeamsTab } from "@features/sfr3/components/tabs/TeamsTab";
+import { TrendsTab } from "@features/sfr3/components/tabs/TrendsTab";
 import type { Sfr3DashboardDto } from "@features/sfr3/types";
 
 /** What an analytic tab gets: the server's read model and the two drill-downs (dialogs live on the page). */
@@ -22,9 +25,9 @@ const ANALYTIC: Record<Sfr3AnalyticTab, (ctx: Sfr3TabContext) => ReactNode> = {
   overview: ({ dashboard, openTeam }) => <OverviewTab dashboard={dashboard} onOpenTeam={openTeam} />,
   teams: ({ dashboard, openTeam }) => <TeamsTab dashboard={dashboard} onOpenTeam={openTeam} />,
   employees: ({ dashboard, openEmployee }) => <EmployeesTab dashboard={dashboard} onOpenEmployee={openEmployee} />,
-  trends: () => <PlaceholderTab title={SFR3_TAB_LABELS.trends} />,
-  "deep-dives": () => <PlaceholderTab title={SFR3_TAB_LABELS["deep-dives"]} />,
-  guide: () => <PlaceholderTab title={SFR3_TAB_LABELS.guide} />,
+  trends: ({ dashboard, openEmployee }) => <TrendsTab dashboard={dashboard} onOpenEmployee={openEmployee} />,
+  "deep-dives": ({ dashboard, openEmployee }) => <DeepDivesTab dashboard={dashboard} onOpenEmployee={openEmployee} />,
+  guide: ({ dashboard }) => <GuideTab dashboard={dashboard} />,
 };
 
 const DATA: Record<Sfr3DataTab, () => ReactNode> = {

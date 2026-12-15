@@ -20,12 +20,14 @@ export interface GrainCopy {
   deltaLong: string;
   /** "previous month" when there is no previous period with data. */
   previous: string;
+  /** Months in one period (old `monthsPerPeriod`): 1, 3 or 12, as the server's `Sfr3CoverageDto.MonthsInPeriod`. */
+  monthsPerPeriod: number;
 }
 
 const COPY: Record<Sfr3Grain, GrainCopy> = {
-  Month: { noun: "month", plural: "months", deltaAbbr: "MoM", deltaLong: "Month-over-month", previous: "previous month" },
-  Quarter: { noun: "quarter", plural: "quarters", deltaAbbr: "QoQ", deltaLong: "Quarter-over-quarter", previous: "previous quarter" },
-  Year: { noun: "year", plural: "years", deltaAbbr: "YoY", deltaLong: "Year-over-year", previous: "previous year" },
+  Month: { noun: "month", plural: "months", deltaAbbr: "MoM", deltaLong: "Month-over-month", previous: "previous month", monthsPerPeriod: 1 },
+  Quarter: { noun: "quarter", plural: "quarters", deltaAbbr: "QoQ", deltaLong: "Quarter-over-quarter", previous: "previous quarter", monthsPerPeriod: 3 },
+  Year: { noun: "year", plural: "years", deltaAbbr: "YoY", deltaLong: "Year-over-year", previous: "previous year", monthsPerPeriod: 12 },
 };
 
 /**

@@ -22,6 +22,10 @@ export interface TrendSeries {
   bands?: readonly (Sfr3Band | string)[];
   /** The line's colour as a TEXT colour class (drawn in currentColor). Default: muted foreground ink. */
   colorClassName?: string;
+  /** Line width in px (default 2): a highlighted series draws thicker, the rest thinner. */
+  strokeWidth?: number;
+  /** Draws a dot per value (default true). Off for background lines; an isolated value always keeps its dot. */
+  points?: boolean;
   /** Dashed line (e.g. an organisation average under team lines). */
   dashed?: boolean;
 }
@@ -33,6 +37,8 @@ interface TrendChartProps {
   label: string;
   /** Y range; scores are 0–100 (old charts' `yaxis: { min: 0, max: 100 }`). */
   yDomain?: Domain;
+  /** Gridline intervals on the y axis (default 4); pass the round step count of a `niceAxis` for other measures. */
+  yTicks?: number;
   height?: number;
   /** Shades the selected period. */
   highlightKey?: string;
@@ -51,7 +57,7 @@ const PAD = { top: 10, right: 12, bottom: 24, left: 34 };
  * title with its value, and the SVG has a text description of the series for screen readers.
  */
 export function TrendChart({
-  categories, series, label, yDomain = [0, 100], height = 220, highlightKey, area = false, showLegend = false, className,
+  categories, series, label, yDomain = [0, 100], yTicks = 4, height = 220, highlightKey, area = false, showLegend = false, className,
 }: TrendChartProps) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const innerWidth = Math.max(0, width - PAD.left - PAD.right);
@@ -79,7 +85,7 @@ export function TrendChart({
                 className="fill-muted"
               />
             ) : null}
-            {ticks(yDomain[0], yDomain[1], 4).map((t) => (
+            {ticks(yDomain[0], yDomain[1], yTicks).map((t) => (
               <g key={t}>
                 <line x1={PAD.left} x2={PAD.left + innerWidth} y1={y(t)} y2={y(t)} stroke="currentColor" strokeOpacity={0.15} />
                 <text x={PAD.left - 6} y={y(t)} dy="0.32em" textAnchor="end" fontSize={10} fill="currentColor">{t}</text>
@@ -95,11 +101,13 @@ export function TrendChart({
                 const v = s.values[i];
                 return v === null || v === undefined ? null : { x: x(i), y: y(v) };
               });
+              // Without dots, a value with no neighbour on either side would draw nothing, so an isolated one keeps its dot.
+              const dot = (i: number) => s.points !== false || ((points[i - 1] ?? null) === null && (points[i + 1] ?? null) === null);
               return (
                 <g key={s.key} className={s.colorClassName ?? "text-foreground/70"}>
                   {area && series.length === 1 ? <path d={areaPath(points, y(yDomain[0]))} fill="currentColor" fillOpacity={0.1} stroke="none" /> : null}
-                  <path d={linePath(points)} fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={s.dashed ? "5 4" : undefined} />
-                  {points.map((p, i) => (p === null ? null : (
+                  <path d={linePath(points)} fill="none" stroke="currentColor" strokeWidth={s.strokeWidth ?? 2} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={s.dashed ? "5 4" : undefined} />
+                  {points.map((p, i) => (p === null || !dot(i) ? null : (
                     <circle
                       key={categories[i].key}
                       cx={p.x}

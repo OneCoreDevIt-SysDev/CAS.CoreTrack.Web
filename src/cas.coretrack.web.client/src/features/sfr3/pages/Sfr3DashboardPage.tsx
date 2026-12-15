@@ -15,23 +15,24 @@ import { ANALYTIC_TAB_KEYS, DATA_TAB_KEYS } from "@features/sfr3/lib/tabs";
  */
 export default function Sfr3DashboardPage() {
   const page = useSfr3DashboardPage();
-  const { dashboard } = page;
+  const { dashboard, shown } = page;
 
   return (
     <div className="min-w-0">
       <Sfr3Header
-        summary={dashboard?.summary}
+        summary={shown?.summary}
         controls={
           // The data tabs page through raw rows with their own filters; a period picker above them would look like it
-          // filters them (old AnalyticDashboard.jsx:182-183).
-          !page.dataTab && dashboard?.period ? (
+          // filters them (old AnalyticDashboard.jsx:182-183). After a failed request `shown` is the last answer that
+          // worked, so the period can still be changed.
+          !page.dataTab && shown?.period ? (
             <PeriodFilter
               grain={page.grain}
               onGrainChange={page.changeGrain}
-              periods={dashboard.periods}
-              period={dashboard.period}
+              periods={shown.periods}
+              period={shown.period}
               onPeriodChange={page.changePeriod}
-              coverage={dashboard.coverage}
+              coverage={shown.coverage}
               disabled={page.isUpdating}
             />
           ) : null
@@ -48,7 +49,7 @@ export default function Sfr3DashboardPage() {
                 context={{ dashboard, openTeam: page.openTeam, openEmployee: page.openEmployee }}
               />
             ) : page.state !== "ready" ? (
-              <AnalyticsFallback state={page.state} error={page.query.error} onRetry={() => void page.query.refetch()} />
+              <AnalyticsFallback state={page.state} error={page.query.error} onRetry={() => void page.query.refetch()} back={page.back} />
             ) : null}
           </TabsContent>
         ))}

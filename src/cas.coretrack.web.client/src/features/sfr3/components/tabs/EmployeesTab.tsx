@@ -28,6 +28,7 @@ export function EmployeesTab({ dashboard, onOpenEmployee }: EmployeesTabProps) {
   const copy = grainCopy(dashboard.grain);
   const period = dashboard.periodLabel ?? "";
   const previous = dashboard.previousPeriodLabel ?? copy.previous;
+  const filtered = query.trim() !== "" || team !== ALL_TEAMS;
   // The rule is spelled out per grain: a coarser grain smooths the series, so a short list explains itself (old :178-181).
   const watchHint = `Red this ${copy.noun}, on a ${WATCHLIST_RED_STREAK}-${copy.noun} Red streak, or down ${WATCHLIST_DROP_POINTS}+ points vs ${previous} · ${period}`;
 
@@ -64,10 +65,10 @@ export function EmployeesTab({ dashboard, onOpenEmployee }: EmployeesTabProps) {
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <Panel title="Most improved" hint={`Largest gains vs ${previous}`}>
-          <MoverTable rows={lists.mostImproved} deltaLabel={copy.deltaAbbr} onOpen={onOpenEmployee} />
+          <MoverTable rows={lists.mostImproved} deltaLabel={copy.deltaAbbr} emptyText={filtered ? "No gains for this filter." : `No gains vs ${previous}.`} onOpen={onOpenEmployee} />
         </Panel>
         <Panel title="Steepest declines" hint={`Largest drops vs ${previous}`}>
-          <MoverTable rows={lists.steepestDeclines} deltaLabel={copy.deltaAbbr} onOpen={onOpenEmployee} />
+          <MoverTable rows={lists.steepestDeclines} deltaLabel={copy.deltaAbbr} emptyText={filtered ? "No declines for this filter." : `No declines vs ${previous}.`} onOpen={onOpenEmployee} />
         </Panel>
       </div>
 

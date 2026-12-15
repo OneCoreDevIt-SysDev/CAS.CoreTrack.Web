@@ -10,6 +10,12 @@
 import type { Sfr3Tone } from "@shared/coretrack/lib/sfr3";
 import type { Sfr3Band } from "@features/sfr3/types";
 
+/**
+ * The band boundaries, as `Sfr3Bands.GreenFrom` / `YellowFrom` on the server (BR-SFR3-002). For the Guide's WORDS
+ * only, so its copy reads from one place: nothing on the client compares a score with them.
+ */
+export const BAND_THRESHOLDS = { green: 80, yellow: 60 } as const;
+
 /** Fixed display order (old `BANDS`). */
 export const BANDS: readonly Sfr3Band[] = ["Green", "Yellow", "Red", "Grey"];
 
