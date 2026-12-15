@@ -112,16 +112,14 @@ there, and record the decision there; then remove the line here.
 | (bl) | Trainee Attendance | BR-EVR-003 | CWD policy out of scope; old CWD EVRs have no home in the schema |
 | (bm) | Trainee Attendance | BR-EVR-001 | HR: spec says view only, grants (D2) give none, old portal gave read-only |
 | (bn) | Trainee Attendance | BR-EVR-001 | OM and BPM reach all records; the old portal limited them to their department |
-| (bo) | Trainee Attendance | BR-EVR-008, 003, 004 | Detection deletes superseded DRAFT- drafts; revert/void delete signatures; DRAFT numbers repeat |
 | (bp) | Trainee Attendance | BR-EVR-003 | `DraftOnSameLevelOccurrence` is stored but never read |
-| (bq) | Trainee Attendance | BR-EVR-006 | Rule set choice order, mapped-department fallback, and who maintains the campaign map |
 | (br) | Trainee Attendance | BR-EVR-004, 002, 001 | Head is whoever is named; team lead cancels Issued only; effective-lead reach |
 | (bs) | Trainee Attendance | BR-ACC-007 | What an EVR adds to Home's "Awaiting your signature" |
 | (bt) | Trainee Attendance | BR-EVR-001 | Agent reach; senior-staff overlay and no-self-records not applied to EVRs |
 | (bu) | Trainee Attendance | BR-EVR-002, 005 | Cancel "at any step"; Level 4 recipients shared with the old portal |
 | (bv) | Trainee Attendance | BR-EVR-001, 007 | Team reach and filters use the Team Roster, not the HRIS team |
 
-Decided and not listed: (j), (k), (m), (af), (az).
+Decided and not listed: (j), (k), (m), (af), (az), (bo) and (bq) (rulings R11 and R12, see `docs/BUSINESS-RULES.md`).
 
 ## Closed issues
 

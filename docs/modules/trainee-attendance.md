@@ -112,9 +112,15 @@ Any other move is 409 "An EVR in status '{status}' cannot be approved / issued /
 Cancelled is terminal. A Signed EVR cannot revert. Approve is also refused while the EVR needs review
 (BR-EVR-002).
 
+Move 2 is also made by detection, acting as the system actor, for a `DRAFT-` draft that a higher level
+supersedes or a correction withdraws: it needs neither `evr.approve` nor a user reason (the `CancelReason` is
+"Superseded by Level N" or "Withdrawn by detection"; BR-EVR-003, ruling R11). Detection makes no other move.
+
 Side effects: Approve marks the level event Consumed and sets `ApprovedBy`, `ApprovedAt`; Revert returns the
-event to Pending, deletes the Approver signature, voids an Active signing request with its Head and Trainee
-signatures, clears the approval date, issue date and memo state, keeps the `EVR-` number; Cancel of an Issued
+event to Pending, removes the Approver signature, voids an Active signing request with its Head and Trainee
+signatures, and before any signature row is removed (revert or void) writes an `evr.Histories` row recording
+its signer, role and time (the table has no `IsDeleted` and its key is unfiltered, so the row must go for
+re-signing; ruling R11). Revert also clears the approval date, issue date and memo state, keeps the `EVR-` number; Cancel of an Issued
 EVR voids an Active signing request the same way and, when the event is still Pending, marks it Consumed so
 the level is never drafted again.
 
@@ -322,19 +328,28 @@ BR-EVR-003 (when an EVR is drafted):
 - Given 4 Late days of 1 minute each (count 4, minutes 4), then Level 2 (late count 4 reaches level 2).
 - Given 1 absence at Level 1 (draft open) and a second Absence day, when detection runs, then a Level 2 event
   (PreviousLevel 1) and EVR with SupersededLevels "1", ScorePercent 90.00, ScorePoints 36.00; the Level 1 event
-  is Withdrawn and the Level 1 draft is removed (open question (bo)).
+  is Withdrawn and the Level 1 draft is Cancelled by the system actor (`CancelReason` "Superseded by Level 2",
+  `CancelledBy` NULL, history action `DraftCancelled`, `DetectionRuns.DraftsRemoved` 1, its notes stay; ruling
+  R11).
+- Given that Level 1 draft was `DRAFT-2026-0003` (the highest draft code) and is now Cancelled, when detection
+  later creates another draft in 2026, then the new code is `DRAFT-2026-0004`: the sequence counts Cancelled
+  rows, so `DRAFT-2026-0003` is never issued again (BR-EVR-004).
+- Given Cancelled drafts exist, when the Tracker or Violation Reports list is opened with no filter, then they
+  are not shown; with the status filter set to Cancelled they are (BR-EVR-008).
 - Given 1 absence at Level 1 whose EVR is already Approved (event Consumed) and a second Absence day, then a
   Level 2 event and EVR with PreviousLevel 1 and no SupersededLevels; the Level 1 EVR is untouched.
 - Given a trainee first detected with 3 Absence days, then one event, Level 3, PreviousLevel 0,
   SkippedLevels "1,2", one EVR, ScorePercent 80.00, ScorePoints 32.00, and no EVR for Levels 1 or 2.
 - Given a Level 2 draft only (Level 1 superseded earlier) and an absence later excused (leave tag, group 2),
-  when detection runs, then the Level 2 event is Withdrawn, its draft is removed, and a new Level 1 event and
+  when detection runs, then the Level 2 event is Withdrawn, its draft is Cancelled by the system actor
+  (`CancelReason` "Withdrawn by detection", history `DraftCancelled`), and a new Level 1 event and
   `Draft Ready` EVR are created.
 - Given a Level 2 EVR that is Approved and an absence later excused, when detection runs, then its level event
   is NeedsReview, the EVR stays Approved and `NeedsReview = 1`; when Mark reviewed is done, then
   `NeedsReview = 0`, `ReviewedAt` is set, and the next run with unchanged data does not flag it again.
 - Given a reverted EVR that holds `EVR-2026-0004` whose level event is Withdrawn by a correction, then the EVR
-  is never removed, only flagged `NeedsReview = 1`.
+  is never cancelled by detection, only flagged `NeedsReview = 1`; a Withdrawn event is the status a cancelled
+  draft's level event has, so a test can assert it on both paths (the NeedsReview event stays NeedsReview).
 - Given an EVR cancelled while its level event was Pending, when detection runs again at the same level, then
   no new level event or EVR (the event is Consumed).
 - Given detection run twice on unchanged data, then the second run creates, updates and removes nothing.
@@ -366,7 +381,9 @@ BR-EVR-004 (number and signatures):
   after the head signed, the trainee signs and the EVR is Signed, the request is Completed and a second
   trainee signature is 409.
 - Given an Active request with the Head signature, when `signing/void` is called with a reason, then the
-  request is Voided, the Head signature is deleted, the Approver signature stays and the state is Not sent.
+  request is Voided, the Head signature row is removed after an `evr.Histories` row records its signer, role
+  "Head" and time, the Approver signature stays and the state is Not sent; the same recording applies to the
+  Head, Trainee and Approver rows removed by a revert (BR-EVR-002).
 
 BR-EVR-005 (Level 4 alert):
 
@@ -385,8 +402,12 @@ BR-EVR-006 (rule sets):
 - Given only version 1 (global) and a trainee in department 19, then the enrolment's rule set is version 1.
 - Given version 2 effective 2026-07-01 mapped to department 19, then a department 19 trainee starting
   2026-08-01 gets version 2, and a department 5 trainee starting the same day gets version 1.
-- Given that same mapping, a department 19 trainee starting 2026-06-01 gets 422 "No rule set is effective on
-  2026-06-01." (the design file's reading; open question (bq)).
+- Given that same mapping, a department 19 trainee starting 2026-06-01 gets version 1: the mapped set is not
+  yet effective, so the effective global set is used (ruling R12).
+- Given two effective sets, version 3 effective 2026-03-01 and version 2 effective 2026-05-01, then the later
+  `EffectiveDate` wins (version 2); given equal `EffectiveDate`, the higher `Version` wins.
+- Given no effective mapped or global set on the start date, then 422 "No rule set is effective on {date}."
+- There is no screen or endpoint for `evr.DepartmentRuleSetMap` in Plan 09; it is maintained as data.
 - Given a new version created with levels scored 100, 90, 80, none, then it is saved as `Version` = highest + 1
   and existing enrolments keep their rule set.
 - Given level scores 100, 100, 80, then 400 "Scores must decrease from level 1 to level 3."; given a score on
@@ -530,6 +551,7 @@ policy filters and counters of the old DTOs, and the scheduled trigger.
 
 All are in `docs/BUSINESS-RULES.md`, "Open questions for Ralph": (f) `evr.note` and `evr.team` for OM and BPM;
 (bj) scheduled detection; (bk) memo on demand; (bl) CWD out of scope; (bm) HR access; (bn) OM and BPM reach;
-(bo) draft removal, signature deletion and `DRAFT-` numbers; (bp) `DraftOnSameLevelOccurrence`; (bq) rule set
-choice and the campaign map; (br) the named head and team lead cancel; (bs) Home count; (bt) Agent reach and
+(bo) decided by R11: drafts are cancelled, signatures are removed after a history row; (bp)
+`DraftOnSameLevelOccurrence`; (bq) decided by R12: mapped set then global, `EffectiveDate` then `Version`, no
+map screen; (br) the named head and team lead cancel; (bs) Home count; (bt) Agent reach and
 overlay; (bu) other spec and old-code differences; (bv) Team Roster instead of HRIS team.
