@@ -120,7 +120,7 @@ export function GuideTab({ dashboard }: { dashboard?: Sfr3DashboardDto }) {
             <Lead>The band comes from the score alone.</Lead> The colour imported with a Scorecard Aggregate row never
             changes it; you can still see that colour in the {SFR3_TAB_LABELS["scorecard-aggregate"]} tab.
           </li>
-          <li>A score is compared exactly as imported, never rounded first: 79.999 is Yellow, not Green.</li>
+          <li>A score is compared as stored (to 3 decimals), never rounded further: 79.999 is Yellow, not Green.</li>
           <li>
             At the wider views a person&apos;s score is the average of their scored months in the period, to one decimal,
             and the band is the band of that average. Someone with rows but no score in the period is Grey.
