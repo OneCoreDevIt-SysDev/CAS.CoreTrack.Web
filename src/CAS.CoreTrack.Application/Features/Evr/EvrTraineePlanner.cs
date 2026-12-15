@@ -41,7 +41,16 @@ public static class EvrTraineePlanner
 		if (detection.NewEvent is { } created)
 			events.Add(new PlannerEvent(NewEventRef, created.Level, EvrLevelEventStatus.Pending));
 
-		return new TraineePlan(detection, EvrDraftPlanner.Plan(events, reports));
+		var drafts = EvrDraftPlanner.Plan(events, reports);
+
+		// EvrDetectionService.cs:390-391: only an event at the trainee's current level takes the current counts; the
+		// event created this run already has them. Filtered here so the service applies RefreshEventRefs as given.
+		var levelOf = events.ToDictionary(e => e.Ref, e => e.Level);
+		var refresh = drafts.RefreshEventRefs
+			.Where(r => r != NewEventRef && levelOf.TryGetValue(r, out var level) && level == detection.Level.Level)
+			.ToList();
+
+		return new TraineePlan(detection, drafts with { RefreshEventRefs = refresh });
 	}
 
 	private static string StatusAfter(ExistingEvent e, ReconcileResult detection) =>

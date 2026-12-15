@@ -1,0 +1,106 @@
+using System.Reflection;
+using CAS.CoreTrack.Application.Common.Access;
+using CAS.CoreTrack.Application.Features.Evr;
+using CAS.CoreTrack.Web.Server.Authorization;
+using CAS.CoreTrack.Web.Server.Controllers;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Routing;
+using static CAS.CoreTrack.Application.Common.Access.AccessTypeCodes;
+
+namespace CAS.CoreTrack.Application.Tests.Evr;
+
+/// <summary>
+/// The Trainee Attendance controllers of Task 2b: BR-EVR-001 (each action's permission, the 403 gate), BR-EVR-008 / R10
+/// (no DELETE), ADR 0007 (no preview writes), the routes, and the reach of <see cref="ScopePolicies.Evr"/>.
+/// </summary>
+public sealed class EvrEndpointTests
+{
+	private static readonly Type[] Controllers =
+		[typeof(EvrTraineesController), typeof(EvrDetectionController), typeof(EvrRuleSetsController), typeof(EvrCertificationsController)];
+
+	private static IEnumerable<(Type Controller, MethodInfo Action)> Actions() =>
+		Controllers.SelectMany(c => c.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly)
+			.Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any())
+			.Select(m => (c, m)));
+
+	private static string? PermissionOf(MethodInfo action) =>
+		action.GetCustomAttributesData().SingleOrDefault(a => a.AttributeType == typeof(HasPermissionAttribute))?
+			.ConstructorArguments.Single().Value as string;
+
+	private static string Route((Type Controller, MethodInfo Action) a)
+	{
+		var http = a.Action.GetCustomAttributes<HttpMethodAttribute>().Single();
+		var prefix = a.Controller.GetCustomAttribute<RouteAttribute>()!.Template;
+		return $"{http.HttpMethods.Single()} {prefix}{(string.IsNullOrEmpty(http.Template) ? string.Empty : "/" + http.Template)}";
+	}
+
+	// BR-EVR-001: the grants of App_Menus_And_Grants.sql decide; a caller without the permission gets 403 at the gate.
+	private static readonly Dictionary<string, string> Expected = new()
+	{
+		["GET api/evr/trainees"] = "evr.view",
+		["GET api/evr/trainees/permissions"] = "evr.view",
+		["GET api/evr/trainees/{id:int}"] = "evr.view",
+		["GET api/evr/trainees/{id:int}/days"] = "evr.view",
+		["POST api/evr/trainees"] = "evr.enrol",
+		["PUT api/evr/trainees/{id:int}/exclude"] = "evr.enrol",
+		["PUT api/evr/trainees/{id:int}/extend"] = "evr.enrol",
+		["POST api/evr/trainees/{id:int}/remarks"] = "evr.note",
+		["POST api/evr/detection/run"] = "evr.detect",
+		["GET api/evr/detection/runs"] = "evr.detect",
+		["GET api/evr/detection/runs/{id:int}"] = "evr.detect",
+		["GET api/evr/rule-sets"] = "evr.view",
+		["GET api/evr/rule-sets/active"] = "evr.view",
+		["POST api/evr/rule-sets"] = "evr.settings",
+		["GET api/evr/certifications"] = "evr.view",
+		["GET api/evr/certifications/{enrolmentId:int}"] = "evr.view",
+		["POST api/evr/certifications/{enrolmentId:int}/recompute"] = "evr.settings"
+	};
+
+	[Fact]
+	public void BR_EVR_001_every_action_carries_its_granted_permission()
+	{
+		var actual = Actions().ToDictionary(Route, a => PermissionOf(a.Action));
+		Assert.Equal(Expected.Keys.Order(StringComparer.Ordinal), actual.Keys.Order(StringComparer.Ordinal));
+		foreach (var (route, permission) in Expected)
+			Assert.True(actual[route] == permission, $"{route}: expected {permission}, found {actual[route]}");
+	}
+
+	[Fact]
+	public void BR_EVR_001_the_permission_strings_are_the_granted_ones()
+	{
+		Assert.Equal(
+			["evr.acknowledge", "evr.approve", "evr.detect", "evr.edit", "evr.enrol", "evr.note", "evr.roster", "evr.settings", "evr.team", "evr.view"],
+			typeof(EvrPermissions).GetFields().Select(f => (string)f.GetRawConstantValue()!).Order(StringComparer.Ordinal));
+	}
+
+	[Fact]
+	public void BR_EVR_008_no_delete_endpoint()
+	{
+		Assert.NotEmpty(Actions());
+		Assert.DoesNotContain(Actions(), a => a.Action.GetCustomAttributes<HttpDeleteAttribute>().Any()
+			|| a.Action.GetCustomAttributes<HttpPatchAttribute>().Any());
+	}
+
+	[Fact]
+	public void ADR_0007_no_action_writes_during_a_role_preview()
+	{
+		Assert.All(Actions(), a => Assert.Empty(a.Action.GetCustomAttributes<ReadDuringPreviewAttribute>()));
+	}
+
+	[Theory]
+	[InlineData(Admin, RecordReach.All)]
+	[InlineData(OperationsManager, RecordReach.All)]
+	[InlineData(BusinessProcessManager, RecordReach.All)]
+	[InlineData(DepartmentLead, RecordReach.Team)]
+	[InlineData(SeniorTeamLead, RecordReach.Team)]
+	[InlineData(TeamLead, RecordReach.Team)]
+	[InlineData(Agent, RecordReach.Own)]
+	[InlineData(HrPersonnel, RecordReach.None)]
+	public void BR_EVR_001_scope_policy_reach(string code, RecordReach reach)
+	{
+		Assert.Equal(reach, ScopePolicies.Evr.ReachOf(code));
+		Assert.True(ScopePolicies.Evr.NoSelfRecords);
+		Assert.Equal([HrPersonnel], ScopePolicies.Evr.ReadOnlyTypes);
+		Assert.Equal([Admin, BusinessProcessManager, OperationsManager], ScopePolicies.Evr.CreateTypes.Order(StringComparer.Ordinal));
+	}
+}

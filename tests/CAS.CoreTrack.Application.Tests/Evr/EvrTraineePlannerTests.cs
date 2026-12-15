@@ -221,4 +221,30 @@ public class EvrTraineePlannerTests
 		Assert.Null(plan.Detection.NewEvent);
 		Assert.Empty(plan.Drafts.CreateForEventRefs);
 	}
+
+	// BR-EVR-003 (Task 2b addendum; old EvrDetectionService.cs:390-391): only an event at the trainee's current level
+	// takes the current counts. The event created this run already has them, so it is never in RefreshEventRefs.
+	[Fact]
+	public void BR_EVR_003_RefreshEventRefs_SkipTheNewEventAndOtherLevels()
+	{
+		var first = EvrTraineePlanner.Plan([Absent(0)], [], [], [], V1());
+		Assert.Equal(new[] { NewRef }, first.Drafts.CreateForEventRefs);
+		Assert.Empty(first.Drafts.RefreshEventRefs);
+
+		// Level 2 was approved (event Consumed) while a Level 1 draft stayed pending: the Level 1 draft is still
+		// refreshed from its event, but the Level 1 event does not take Level 2's counts.
+		var second = EvrTraineePlanner.Plan(
+			[Absent(0), Absent(1)], [],
+			[new ExistingEvent(10, 1, EvrLevelEventStatus.Pending), new ExistingEvent(20, 2, EvrLevelEventStatus.Consumed)],
+			[Draft(100, 10), new PlannerReport(200, 20, EvrReportStatus.Approved, false, null, "EVR-2026-0001")],
+			V1());
+		Assert.Equal(2, second.Detection.Level.Level);
+		Assert.Equal(new[] { 100 }, second.Drafts.RefreshReportIds);
+		Assert.Empty(second.Drafts.RefreshEventRefs);
+
+		// At the current level the pending event is refreshed.
+		var third = EvrTraineePlanner.Plan(
+			[Absent(0)], [], [new ExistingEvent(10, 1, EvrLevelEventStatus.Pending)], [Draft(100, 10)], V1());
+		Assert.Equal(new[] { 10 }, third.Drafts.RefreshEventRefs);
+	}
 }
