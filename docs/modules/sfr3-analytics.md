@@ -406,7 +406,7 @@ not scoped to the selected period (`AnalyticDashboard.jsx:246-251` passes it the
 
 ## Known gotchas
 
-To be filled in as the plan is built (Tasks 2 onward). Recorded so far:
+Recorded as the plan was built. Differences from the old portal are tracked in `docs/ISSUES.md` (ISS-014, ISS-015).
 
 - Parity difference (ruling R9): the old dashboard let the stored `Color` override the score at
   month grain, so a row with score 55 and Color "green" was Green there; CoreTrack bands by score
@@ -431,6 +431,55 @@ To be filled in as the plan is built (Tasks 2 onward). Recorded so far:
   inactive team or a team with no department can be linked only through the API.
 - The Sfr3Import file purpose (`FilePurposes`) still lists `csv` for the deferred file storage; the
   import itself refuses `.csv` (ruling R5).
+
+### Differences from the old portal (expect these when comparing figures)
+
+- **All copies versus current only.** The old portal showed every uploaded copy of a row; CoreTrack
+  shows only `IsCurrent = 1` (BR-SFR3-005). After a re-upload the old copies are kept but never counted,
+  so a month that was uploaded twice can differ. Compare against the newest copy. (ISS-014)
+- **Colour override (R9).** The old month view let the stored `Color` win over the score; CoreTrack bands
+  by score only. A row with score 55 and `Color` Green is Green in the old portal and Red here. Open
+  question (bc).
+- **Default period.** The old portal opened on the latest period with data; CoreTrack opens on the latest
+  period with data that is not after today (a mistyped future month is not the default). An explicit
+  period is always honoured.
+- **Cadence de-duplication (bf).** The re-upload key includes the cadence. If one person has two cadences
+  in the same month, both stay current, and the dashboard counts the one with the higher `AggregateId`
+  (the later upload), as the old per-month reduction did.
+- **Notes KPIs.** Derived from `Notes` (ruling R14), placed in Deep Dives and labelled as such; the spec
+  does not list them. Averages include counts such as Points (open question (bh)).
+- **Rejected rows.** Per-row rejection with a batch record (R13), where the old Performance Metrics
+  import dropped bad rows silently and the old Scorecard Aggregate import refused the whole file.
+- **Team trajectories (R21).** Neutral lines with click-to-highlight, not one colour per team.
+- **Drop edge at 9.95.** Rounded to one decimal half-up, a raw drop of exactly 9.95 reads -9.9 and is not
+  listed; the old JavaScript float arithmetic sometimes listed it. A drop of exactly 10.0 is listed.
+  (ISS-014)
+
+### Other traps
+
+- **Streak is trigger 1 plus a quirk.** `RedStreak` needs the person to be Red now, so it never adds anyone
+  `RedNow` has not already listed; it only shows the longer history (ruling R10). Every trigger that
+  fired is shown as a reason.
+- **In-memory key versus SQL collation.** The importer finds "the same row" with a trimmed, upper-cased
+  name in memory; the unique index compares with the column's SQL collation, which can treat some names
+  as equal that the in-memory key keeps apart (for example width variants). The result is a 409 that
+  reads like a race ("Another SFR3 import saved the same rows at the same time ... Upload it again.")
+  and repeats until the data is fixed. If it persists, look for two names that differ only in such
+  characters. Live check pending (test guide).
+- **The link picker never lists the caller, and is narrower than the link check** (see "Link picker"
+  above; ISS-015). The picker needs an active roster team with a department and an employee active in
+  HRIS; the link accepts any active `app.EmployeeRosters` row.
+- **The import has a 120 second ceiling.** The client waits 120 s. Under IIS the same figure is the
+  ANCM `requestTimeout` default, so a very large file can show "failed" in the browser while the server
+  finishes and commits. Check the batch list before uploading again. Not measured against a large real
+  file yet (test guide).
+- **The uploaded file is not kept.** Only the parsed rows and the batch record (counts, `ErrorsJson`) are
+  stored; file storage is deferred (`sfr3_align_3`). A re-check needs the original from the uploader.
+- **Team Leads see SFR3 numbers only in scorecards and evaluations.** The dashboard, the two lists and the
+  imports are Admin, OM and BPM only (BR-SFR3-001); other roles get 403.
+- **Notes KPI overflow (open, final review).** `Sfr3NotesKpis.Parse` accepts very large numbers in `Notes`;
+  one value near 7.9e28 can overflow the average and make the dashboard answer 500 for everyone until
+  that row is re-uploaded. To be bounded in the final fix wave.
 
 ## Open questions
 
