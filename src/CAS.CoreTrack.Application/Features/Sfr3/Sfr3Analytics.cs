@@ -66,9 +66,15 @@ public static class Sfr3Analytics
 
 	/// <summary>
 	/// One decimal, a half rounded UP (towards +infinity) as the old <c>round1</c> (<c>Math.round(x * 10) / 10</c>,
-	/// <c>analytics.js:118-119</c>) does, but on the exact decimal: -10.05 reads -10.0, 72.35 reads 72.4.
+	/// <c>analytics.js:118-119</c>) does, but on the exact decimal: -10.05 reads -10.0, 72.35 reads 72.4. Only the fraction
+	/// is multiplied by 10, so no input overflows (the whole value times 10 did above 7.9e27).
 	/// </summary>
-	public static decimal Round1(decimal value) => decimal.Round(Math.Floor(value * 10m + 0.5m) / 10m, 1);
+	public static decimal Round1(decimal value)
+	{
+		var whole = decimal.Floor(value);
+		var tenths = decimal.Floor((value - whole) * 10m + 0.5m); // 0 to 10
+		return decimal.Round(whole + tenths / 10m, 1);
+	}
 
 	/// <summary>
 	/// Builds the dashboard. <paramref name="period"/> is a key of <paramref name="grain"/> or a month key (see

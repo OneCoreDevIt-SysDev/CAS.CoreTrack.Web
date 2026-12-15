@@ -18,39 +18,55 @@ public static partial class Sfr3NotesKpis
 	// analytics.js:139-141, with \w and \d spelled out as ASCII (JavaScript's meaning; .NET's are Unicode).
 	// Segments split on pipes, semicolons and line breaks, and on a comma only when another "Key:" pair follows it, so
 	// "Points: 3,531" keeps its thousands comma.
-	[GeneratedRegex(@"[|;\n\r]+|,(?=\s*[A-Za-z][^:=,]*[:=])")]
+	[GeneratedRegex(@"[|;\n\r]+|,(?=\s*[A-Za-z][^:=,]*[:=])", RegexOptions.None, MatchTimeoutMs)]
 	private static partial Regex SegmentSplit();
 
-	[GeneratedRegex(@"^\s*([A-Za-z][A-Za-z0-9_ .%/$-]{0,40}?)\s*[:=]\s*(.+?)\s*$")]
+	// The value is taken whole and trimmed in code: the old "\s*(.+?)\s*$" tail backtracked quadratically over a long run
+	// of spaces inside a value (about 5 s for one 32,000-character note, re-parsed on every dashboard request).
+	[GeneratedRegex(@"^\s*([A-Za-z][A-Za-z0-9_ .%/$-]{0,40}?)\s*[:=](.*)$", RegexOptions.None, MatchTimeoutMs)]
 	private static partial Regex Pair();
 
-	[GeneratedRegex(@"^-?[0-9]+(\.[0-9]+)?$")]
+	// At most 12 integer digits, so every KPI value is below one trillion. "Tickets: 4512345, 4512346, ..." (ids, not a
+	// measure) loses its commas and spaces and would read as one 28-digit number; a few of those summed overflowed
+	// decimal and the whole dashboard answered 500. Below 1e12, a month's sum cannot overflow (that takes 1e16 rows).
+	[GeneratedRegex(@"^-?[0-9]{1,12}(\.[0-9]+)?$", RegexOptions.None, MatchTimeoutMs)]
 	private static partial Regex Numeric();
 
-	[GeneratedRegex(@"[%$,\s]")]
+	[GeneratedRegex(@"[%$,\s]", RegexOptions.None, MatchTimeoutMs)]
 	private static partial Regex ValueNoise();
+
+	/// <summary>A safety net only (the patterns are linear): a note that still times out contributes no KPI.</summary>
+	private const int MatchTimeoutMs = 250;
 
 	/// <summary>
 	/// "Key: value" pairs whose value, once %, $, commas and spaces are removed, is ENTIRELY a number ("Late: 15 mins on
-	/// 6/2" is not a KPI). A label repeated in one note keeps its last value. Labels are case-sensitive, as in the old
-	/// code. Old <c>parseNotesKpis</c>, <c>analytics.js:143-155</c>.
+	/// 6/2" is not a KPI) with at most 12 digits before the point (see <see cref="Numeric"/>). A label repeated in one note
+	/// keeps its last value. Labels are case-sensitive, as in the old code. Old <c>parseNotesKpis</c>,
+	/// <c>analytics.js:143-155</c>.
 	/// </summary>
 	public static List<(string Label, decimal Value)> Parse(string? notes)
 	{
 		var result = new List<(string Label, decimal Value)>();
 		if (string.IsNullOrEmpty(notes)) return result;
-		foreach (var segment in SegmentSplit().Split(notes))
+		try
 		{
-			var match = Pair().Match(segment);
-			if (!match.Success) continue;
-			var label = match.Groups[1].Value.Trim();
-			var raw = ValueNoise().Replace(match.Groups[2].Value, string.Empty);
-			if (label.Length == 0 || !Numeric().IsMatch(raw)
-				|| !decimal.TryParse(raw, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value))
-				continue;
-			var existing = result.FindIndex(r => r.Label == label);
-			if (existing >= 0) result[existing] = (label, value);
-			else result.Add((label, value));
+			foreach (var segment in SegmentSplit().Split(notes))
+			{
+				var match = Pair().Match(segment);
+				if (!match.Success) continue;
+				var label = match.Groups[1].Value.Trim();
+				var raw = ValueNoise().Replace(match.Groups[2].Value.Trim(), string.Empty);
+				if (label.Length == 0 || !Numeric().IsMatch(raw)
+					|| !decimal.TryParse(raw, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value))
+					continue;
+				var existing = result.FindIndex(r => r.Label == label);
+				if (existing >= 0) result[existing] = (label, value);
+				else result.Add((label, value));
+			}
+		}
+		catch (RegexMatchTimeoutException)
+		{
+			return []; // one odd note never fails the whole dashboard
 		}
 		return result;
 	}

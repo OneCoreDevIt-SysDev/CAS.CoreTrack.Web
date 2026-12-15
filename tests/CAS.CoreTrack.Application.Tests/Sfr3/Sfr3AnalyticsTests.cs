@@ -417,4 +417,45 @@ public sealed class Sfr3AnalyticsTests
 		Assert.Equal(["PPH", "Points", "Quality"], alpha.MemberLabels);
 		Assert.Equal([("PPH", 13.0m), ("Quality", 95.0m), ("Points", 3531m)], jane.Values.Select(v => (v.Label, v.Value)));
 	}
+
+	[Fact]
+	public void Deep_dives_ignore_values_of_a_trillion_or_more_so_concatenated_ids_cannot_break_the_dashboard()
+	{
+		// "Tickets: 4512345, 4512346, ..." loses its commas and spaces and reads as one 28-digit number; summed over a few
+		// rows it overflowed decimal and the dashboard answered 500 for everyone. A value near decimal's maximum likewise.
+		var tickets = "Tickets: " + string.Join(", ", Enumerable.Range(4_512_345, 4)) + " | PPH: 12";
+		var metrics = Enumerable.Range(0, 40).Select(i => Metric($"Person {i}", "2026-06-01", tickets)).ToList();
+		metrics.Add(Metric("Huge", "2026-06-01", "Big: 79228162514264337593543950335 | Trillion: 1000000000000 | Under: 999999999999.5"));
+
+		var dashboard = Sfr3Analytics.Build([Agg("Person 0", "2026-06-01", 80m)], metrics, Sfr3Grain.Month, null, Today);
+
+		var alpha = Assert.Single(dashboard.DeepDives.Teams);
+		Assert.Equal(["PPH", "Under"], alpha.Kpis.Select(k => k.Label));
+		Assert.Equal(12m, alpha.Kpis[0].Latest);
+		Assert.Equal(999_999_999_999.5m, alpha.Kpis[1].Latest); // 12 integer digits: still a KPI
+	}
+
+	[Fact]
+	public void Round1_rounds_half_up_and_never_overflows()
+	{
+		Assert.Equal(72.4m, Sfr3Analytics.Round1(72.35m));
+		Assert.Equal(-10.0m, Sfr3Analytics.Round1(-10.05m));
+		Assert.Equal(-9.9m, Sfr3Analytics.Round1(-9.95m));
+		Assert.Equal(decimal.MaxValue, Sfr3Analytics.Round1(decimal.MaxValue));
+		Assert.Equal(decimal.MinValue, Sfr3Analytics.Round1(decimal.MinValue));
+	}
+
+	[Fact]
+	public void Notes_kpi_parsing_stays_linear_on_a_long_note_with_a_long_space_run()
+	{
+		// The old pair pattern ended "(.+?)\s*$", which backtracked quadratically over a long run of spaces inside the
+		// value (about 0.7 s for one 32,767-character note, re-parsed on every dashboard request).
+		var note = "Key: 1" + new string(' ', 32_000) + "x";
+		var clock = System.Diagnostics.Stopwatch.StartNew();
+		for (var i = 0; i < 5; i++) Assert.Empty(Sfr3NotesKpis.Parse(note));
+		clock.Stop();
+
+		Assert.True(clock.ElapsedMilliseconds < 1_000, $"5 long notes took {clock.ElapsedMilliseconds} ms");
+		Assert.Equal([("PPH", 12.5m)], Sfr3NotesKpis.Parse("  PPH :   12.5   "));
+	}
 }
