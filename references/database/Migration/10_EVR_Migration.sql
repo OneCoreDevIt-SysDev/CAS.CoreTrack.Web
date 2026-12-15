@@ -103,8 +103,11 @@
 
    Steps: 0 setting  1 pre-flight  2 stage  3 transform (CWD exclusion)  4 data checks  5 load
           5b identities  6 report
-   Run the whole file in ONE query window/session (SSMS, or sqlcmd -I). If it stops at step 1 or 4,
-   nothing was written - fix the cause and run the whole file again.
+   Run the whole file in ONE query window/session (SSMS, or sqlcmd -I). If it stops at step 1, 4 or 5,
+   nothing was written - fix the cause and run the whole file again (step 5 rolls back and switches
+   IDENTITY_INSERT off, so the same window can be reused). If a run was cut off (cancelled, timeout,
+   lost connection), open a NEW query window before running it again. 5b and the report run only
+   when step 5 committed.
    ============================================================================= */
 
 USE [cas.coretrack];
@@ -782,17 +785,42 @@ BEGIN TRY
     FROM #OldHistories;
     SET IDENTITY_INSERT evr.Histories OFF;
 
+    INSERT INTO #StepsDone VALUES (5);   -- inside the transaction: gone again if the COMMIT does not happen
     COMMIT;
     PRINT N'EVR data loaded (CWD rows set aside - see the report).';
 END TRY
 BEGIN CATCH
+    DECLARE @Err NVARCHAR(2048) = CONCAT(N'Msg ', ERROR_NUMBER(), N': ', ERROR_MESSAGE());   -- before the inner TRYs below
     IF @@TRANCOUNT > 0 ROLLBACK;
+    -- IDENTITY_INSERT is a session setting that ROLLBACK does not undo: switch it off for every table,
+    -- so a rerun in this same window shows its own error, not Msg 8107.
+    BEGIN TRY SET IDENTITY_INSERT evr.RuleSets OFF;               END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.RuleLevels OFF;             END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.DetectionRuns OFF;          END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.Enrolments OFF;             END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.TraineeRemarks OFF;         END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.Occurrences OFF;            END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.LevelEvents OFF;            END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.Reports OFF;                END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.SigningRequests OFF;        END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.ReportSignatures OFF;       END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.ReportNotes OFF;            END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.CertificationSummaries OFF; END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY SET IDENTITY_INSERT evr.Histories OFF;              END TRY BEGIN CATCH END CATCH;
     -- RAISERROR first: once NOEXEC is ON, a THROW after it in the same batch never runs and the
     -- error would go unseen (tested on SQL Server 2019).
-    DECLARE @Err NVARCHAR(2048) = CONCAT(N'Msg ', ERROR_NUMBER(), N': ', ERROR_MESSAGE());
     RAISERROR (N'Load failed and was rolled back - nothing was written. %s', 16, 1, @Err);
     SET NOEXEC ON;   -- skip 5b and the report
 END CATCH;
+GO
+
+-- Step 5 did not finish without a caught error (compile error in the step 5 batch, killed connection,
+-- timeout): no reseed, no report.
+IF NOT EXISTS (SELECT 1 FROM #StepsDone WHERE Step = 5)
+BEGIN
+    RAISERROR (N'Step 5 (load) did not finish - see the error above. Nothing was committed; 5b and the report are skipped. Open a new query window and run the whole file again.', 16, 1);
+    SET NOEXEC ON;
+END
 GO
 
 

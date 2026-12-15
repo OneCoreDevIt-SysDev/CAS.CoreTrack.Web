@@ -67,7 +67,7 @@ BEGIN
                                AND NOT EXISTS (SELECT 1 FROM evr.Reports r WHERE r.ReportId = h.EntityId));
     DECLARE @HistNoEnr INT  = (SELECT COUNT(*) FROM evr.Histories h WHERE h.EntityType = N'Enrolment'
                                AND NOT EXISTS (SELECT 1 FROM evr.Enrolments e WHERE e.EnrolmentId = h.EntityId));
-    DECLARE @HistCwd INT    = (SELECT COUNT(*) FROM evr.Histories WHERE Action LIKE N'Cwd%' OR Detail LIKE N'%"policy":"CWD"%');
+    DECLARE @HistCwd INT    = (SELECT COUNT(*) FROM evr.Histories WHERE Action LIKE N'Cwd%' OR (EntityType = N'Evr' AND Detail LIKE N'%"policy":"CWD"%'));
     DECLARE @CwdTrigger INT = (SELECT COUNT(*) FROM evr.Reports WHERE TriggerCounters LIKE N'%Cwd%');
     DECLARE @CommittedNoApprover INT = (SELECT COUNT(*) FROM evr.Reports r WHERE r.Status IN (N'Approved', N'Issued', N'Signed')
                                         AND NOT EXISTS (SELECT 1 FROM evr.ReportSignatures s WHERE s.ReportId = r.ReportId AND s.Role = N'Approver'));
@@ -301,7 +301,9 @@ SELECT CASE
            WHEN @BRan = 1 AND @BFail > 0
                THEN N'INCOMPLETE - rows are missing (see Part B FAIL rows). 10 may have stopped part-way or the old data changed since.'
            WHEN @AFail = 0 AND @CFail = 0
-               THEN N'VERY LIKELY RAN - the evr tables hold the migrated shape. Old-vs-new comparison skipped: no old.* synonyms.'
+               THEN N'VERY LIKELY RAN - the evr tables hold the migrated shape. Old-vs-new comparison skipped: '
+                    + ISNULL((SELECT TOP (1) CASE WHEN Actual = N'missing' THEN N'no old.* synonyms.' ELSE CheckFor END
+                              FROM #Check WHERE Part = 'B' AND Outcome = N'SKIP' ORDER BY Seq), N'Part B did not run.')
            ELSE N'RAN WITH PROBLEMS - see the FAIL rows in Part A / Part C.'
        END AS Verdict;
 GO
