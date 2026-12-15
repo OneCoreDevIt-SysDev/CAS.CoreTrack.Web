@@ -141,8 +141,18 @@ export const METRICS: MockMetric[] = [...PEOPLE.flatMap((person, p) => {
   };
 }))];
 
+/** A batch as written here, before its issue counts (the server stores at most 1,000 issues plus the counts, R26). */
+export type BatchWithoutIssueCounts = Omit<Sfr3ImportBatchDetailDto, "issueCount" | "issueCountsByKind" | "issuesTruncated">;
+
+/** The issue counts the server answers next to the (capped) issue list; the mocks never exceed the cap. */
+export function withIssueCounts(batch: BatchWithoutIssueCounts): Sfr3ImportBatchDetailDto {
+  const issueCountsByKind: Record<string, number> = {};
+  for (const issue of batch.issues) issueCountsByKind[issue.kind] = (issueCountsByKind[issue.kind] ?? 0) + 1;
+  return { ...batch, issueCount: batch.issues.length, issueCountsByKind, issuesTruncated: false };
+}
+
 /** The two batches the fixtures came from (BR-SFR3-006 counts; RowsRead = imported + rejected). */
-export const BATCHES: Sfr3ImportBatchDetailDto[] = [
+export const BATCHES: Sfr3ImportBatchDetailDto[] = ([
   {
     id: 1, importType: "PERFORMANCE_METRICS", fileName: "sfr3_performance_metrics_oct.xlsx",
     rowsRead: METRICS.length + 1, rowsImported: METRICS.length, rowsUpdated: 0,
@@ -161,7 +171,7 @@ export const BATCHES: Sfr3ImportBatchDetailDto[] = [
       { row: 31, field: "NAME", message: "'Hugo Salazar' matches 2 employees on the active Team Roster, so the row was imported without an employee. Link it from the unmatched list.", kind: "Ambiguous" },
     ],
   },
-];
+] satisfies BatchWithoutIssueCounts[]).map(withIssueCounts);
 
 /** An active Team Roster row as the link's pickers list it (ruling R18): the roster team is the Business Unit. */
 export interface MockRosterMember { employeeId: number; name: string; team: string }

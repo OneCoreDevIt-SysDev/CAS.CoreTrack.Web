@@ -6,7 +6,8 @@ import type {
 } from "@features/sfr3/types";
 import { MOCK_ROLE, mockUser } from "./fixtures";
 import {
-  AGGREGATES, BATCHES, METRICS, ROSTER, ROSTER_DEPARTMENT, ROSTER_EMPLOYEE_IDS, ROSTER_TEAMS, type MockAggregate, type MockMetric,
+  AGGREGATES, BATCHES, METRICS, ROSTER, ROSTER_DEPARTMENT, ROSTER_EMPLOYEE_IDS, ROSTER_TEAMS, withIssueCounts,
+  type MockAggregate, type MockMetric,
 } from "./sfr3Data";
 import { buildDashboard } from "./sfr3Analytics";
 
@@ -94,7 +95,23 @@ function unmatchedRows(): Sfr3UnmatchedRowDto[] {
   ];
 }
 
-/** A stand-in import: the file is not read; the batch reports a few rows with each kind of issue (BR-SFR3-006). */
+/** The batch of a file with 1,250 rows missing TEAM: 1,250 issues, the first 1,000 listed (ruling R26). */
+function manyIssues(batch: Sfr3ImportBatchDetailDto): Sfr3ImportBatchDetailDto {
+  const total = 1_250;
+  return {
+    ...batch,
+    rowsRead: total + 3, rowsImported: 3, rowsUpdated: 0, rowsUnmatched: 0, rowsRejected: total,
+    issues: Array.from({ length: 1_000 }, (_, i) => ({ row: i + 2, field: "TEAM", message: "TEAM is required.", kind: "Rejected" })),
+    issueCount: total,
+    issueCountsByKind: { Rejected: total },
+    issuesTruncated: true,
+  };
+}
+
+/**
+ * A stand-in import: the file is not read; the batch reports a few rows with each kind of issue (BR-SFR3-006). A name
+ * with "missing" answers the missing-columns 400, one with "many" a batch whose issue list is capped (R26).
+ */
 async function importFile(request: Request, importType: Sfr3ImportType) {
   const denied = refused(request, "sfr3.create");
   if (denied) return denied;
@@ -107,7 +124,7 @@ async function importFile(request: Request, importType: Sfr3ImportType) {
   if (file.name.toLowerCase().includes("missing")) {
     return invalid({ File: [`Missing required columns: ${importType === "PERFORMANCE_METRICS" ? "START_OF_PERIOD, CADENCE" : "MONTH, SCORECARD_CADENCE"}`] });
   }
-  const batch: Sfr3ImportBatchDetailDto = {
+  const listed: Sfr3ImportBatchDetailDto = withIssueCounts({
     id: Math.max(...batches.map((b) => b.id)) + 1, importType, fileName: file.name,
     rowsRead: 26, rowsImported: 21, rowsUpdated: 18, rowsUnmatched: 2, rowsRejected: 5,
     importedBy: mockUser.referenceId, importedByName: mockUser.fullName,
@@ -123,7 +140,9 @@ async function importFile(request: Request, importType: Sfr3ImportType) {
       { row: 20, field: "PERFORMANCE_SCORE", message: "PERFORMANCE_SCORE 1250 is outside 0 to 999.999.", kind: "Rejected" },
       { row: 20, field: "TEAM", message: "TEAM is longer than 500 characters.", kind: "Rejected" },
     ],
-  };
+  });
+  // A file named like "…many…" stands in for a file with more than 1,000 issues: the server lists the first 1,000 (R26).
+  const batch: Sfr3ImportBatchDetailDto = file.name.toLowerCase().includes("many") ? manyIssues(listed) : listed;
   batches = [batch, ...batches];
   return ok(batch, `Imported ${batch.rowsImported} of ${batch.rowsRead} rows.`);
 }
@@ -152,7 +171,9 @@ export const sfr3Handlers = [
     if (denied) return denied;
     const url = new URL(request.url);
     const type = url.searchParams.get("importType");
-    const rows = batches.filter((b) => !type || b.importType === type).map(({ issues: _issues, ...b }) => b);
+    // The list rows are Sfr3ImportBatchDto: no issues and no issue counts.
+    const rows = batches.filter((b) => !type || b.importType === type)
+      .map(({ issues: _issues, issueCount: _count, issueCountsByKind: _kinds, issuesTruncated: _truncated, ...b }) => b);
     return ok(page(rows, paging(url, "ImportedAt"), ["fileName", "importType"]));
   }),
   http.get(`${base}/imports/:id`, ({ request, params }) => {

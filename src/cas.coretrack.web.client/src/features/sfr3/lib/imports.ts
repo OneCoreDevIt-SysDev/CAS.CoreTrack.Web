@@ -7,7 +7,7 @@ import type { DropDownDto } from "@shared/types/api.types";
 import { formatAggregateMonth, formatStartOfPeriod } from "@shared/coretrack/lib/sfr3";
 import { shiftTime } from "@features/scorecards/lib/format";
 import { formatScore } from "@features/sfr3/lib/format";
-import type { Sfr3ImportBatchDto, Sfr3ImportIssueDto, Sfr3UnmatchedRowDto } from "@features/sfr3/types";
+import type { Sfr3ImportBatchDetailDto, Sfr3ImportBatchDto, Sfr3ImportIssueDto, Sfr3UnmatchedRowDto } from "@features/sfr3/types";
 
 export interface BatchCount {
   key: "rowsRead" | "rowsImported" | "rowsUpdated" | "rowsUnmatched" | "rowsRejected";
@@ -64,6 +64,22 @@ export function issueKind(kind: string): IssueKindCopy {
  */
 export function issueRowCount(issues: readonly Sfr3ImportIssueDto[]): number {
   return new Set(issues.map((issue) => issue.row)).size;
+}
+
+/**
+ * The note shown when the server listed only the first issues of a batch (ruling R26: at most 1,000 are stored), or null
+ * when every issue is listed. The counts above it (Rejected, Unmatched) are always the true totals.
+ *
+ * @example
+ * truncatedIssuesNote({ issues: [...1000], issueCount: 1003, issuesTruncated: true })
+ * // → "Showing the first 1,000 of 1,003 issues. The counts above include every row."
+ * truncatedIssuesNote({ issues: [...3], issueCount: 3, issuesTruncated: false }) // → null
+ */
+export function truncatedIssuesNote(batch: Pick<Sfr3ImportBatchDetailDto, "issues" | "issueCount" | "issuesTruncated">): string | null {
+  if (!batch.issuesTruncated) return null;
+  const shown = batch.issues.length.toLocaleString("en-US");
+  const total = batch.issueCount.toLocaleString("en-US");
+  return `Showing the first ${shown} of ${total} issues. The counts above include every row.`;
 }
 
 /**

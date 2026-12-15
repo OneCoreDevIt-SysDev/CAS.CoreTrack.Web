@@ -19,7 +19,7 @@ export const sfr3UploadSchema = yup.object({
     .mixed<File>()
     .nullable()
     .test("required", SFR3_MESSAGES.fileRequired, (value) => value instanceof File)
-    // Ruling R5: the import reads .xlsx only (the shared Sfr3Import purpose still lists csv for file storage).
+    // Ruling R5: the import reads .xlsx only, as the Sfr3Import file purpose does.
     .test("type", SFR3_MESSAGES.fileType, (value) => !(value instanceof File) || fileExtension(value.name) === "xlsx")
     .test("size", SFR3_MESSAGES.fileSize, (value) => !(value instanceof File) || value.size <= FILE_PURPOSES.Sfr3Import.maxBytes),
 });

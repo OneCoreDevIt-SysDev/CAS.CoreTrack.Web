@@ -355,9 +355,18 @@ export interface Sfr3ImportIssueDto {
   kind: Sfr3IssueKind | (string & {});
 }
 
-/** `Sfr3ImportBatchDetailDto`: the import answer and GET imports/{id}. */
+/**
+ * `Sfr3ImportBatchDetailDto`: the import answer and GET imports/{id}. Ruling R26: `issues` holds at most the first 1,000
+ * (row order); `issueCount` and `issueCountsByKind` count them all, and `rowsRejected` is always the true count.
+ */
 export interface Sfr3ImportBatchDetailDto extends Sfr3ImportBatchDto {
   issues: Sfr3ImportIssueDto[];
+  /** Every issue of the batch, listed or not. */
+  issueCount: number;
+  /** Every issue by `Sfr3IssueKinds` (a kind with none is left out). */
+  issueCountsByKind: Record<string, number>;
+  /** True when `issueCount` is more than `issues` holds. */
+  issuesTruncated: boolean;
 }
 
 /** `Sfr3ImportBatchTableRequest` (query string). Default sort ImportedAt desc. */

@@ -25,7 +25,8 @@ interface ImportResultDialogProps {
 }
 
 /**
- * The import result (BR-SFR3-006): the batch's counts and EVERY failed or noted row (row, column, message), straight
+ * The import result (BR-SFR3-006): the batch's counts and its failed or noted rows (row, column, message; the first 1,000
+ * with a note when there are more, ruling R26), straight
  * after an upload or reopened from the history. Nothing is hidden behind a toggle; the list scrolls with the dialog.
  */
 export function ImportResultDialog({ open, batchId, batch, onBack, onReviewUnmatched, onClose }: ImportResultDialogProps) {
@@ -56,7 +57,7 @@ export function ImportResultDialog({ open, batchId, batch, onBack, onReviewUnmat
                 </Button>
               </div>
             ) : null}
-            <IssueList issues={shown.issues} />
+            <IssueList batch={shown} />
           </>
         ) : fetched.isError ? (
           <LoadError error={fetched.error} what="the import" onRetry={() => void fetched.refetch()} />

@@ -27,7 +27,8 @@ interface UnmatchedDialogProps {
 /**
  * Unmatched names (BR-SFR3-004): this table's current rows stored with no employee, because the name matched no active
  * Team Roster entry or more than one. Linking sets the employee on that one row only (ruling R11); the roster is not
- * changed, so the same name comes in unmatched again until the roster holds it.
+ * changed. A re-upload of the same row (name, period, cadence) keeps the link (ruling R23); the same name in another
+ * period comes in unmatched again until the roster holds it.
  */
 export function UnmatchedDialog({ open, kind, canLink, onLink, onClose }: UnmatchedDialogProps) {
   return (
@@ -37,8 +38,8 @@ export function UnmatchedDialog({ open, kind, canLink, onLink, onClose }: Unmatc
           <DialogTitle>Unmatched names</DialogTitle>
           <DialogDescription>
             {SFR3_DATA_KINDS[kind].label} rows imported with no employee: the name matched no one on the active Team
-            Roster, or more than one person. Linking a row sets its employee on that row only; the next upload matches
-            the name again only once the Team Roster holds it.
+            Roster, or more than one person. Linking a row sets its employee on that row only. Uploading the same row again
+            keeps the link; the name in another period is matched only once the Team Roster holds it.
           </DialogDescription>
         </DialogHeader>
         {open ? <UnmatchedList kind={kind} canLink={canLink} onLink={onLink} /> : null}

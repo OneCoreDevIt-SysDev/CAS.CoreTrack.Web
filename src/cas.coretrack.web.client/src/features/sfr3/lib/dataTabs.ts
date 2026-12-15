@@ -45,7 +45,7 @@ export const SFR3_DATA_KINDS: Record<Sfr3RowType, Sfr3DataKind> = {
   },
 };
 
-/** The import refuses anything but .xlsx (ruling R5), though the shared Sfr3Import file purpose still lists csv. */
+/** The import refuses anything but .xlsx (ruling R5); the Sfr3Import file purpose matches. */
 export const SFR3_IMPORT_EXTENSIONS = ["xlsx"] as const;
 
 /** Column id → the server's SortableColumns entry (Sfr3RowService MetricOptions). Notes is not sortable there. */
@@ -105,22 +105,41 @@ export interface Sfr3RowFilters {
 export const NO_ROW_FILTERS: Sfr3RowFilters = { date: "", month: "", year: "", cadence: "" };
 
 /**
- * The query-string filters the server takes (`from` / `to` inclusive, `cadence`): one date; the first of the chosen month
- * (a Scorecard Aggregate row's Month is always the first of its month); or a whole year.
+ * The query-string filters the server takes (`from` / `to` inclusive, `cadence`): one date; the WHOLE chosen month; or a
+ * whole year. Ruling R24: a Scorecard Aggregate's MONTH is usually the 1st, but the import keeps the date the file
+ * gives, so a row dated 2026-10-31 is October too and the filter must not ask for the 1st only.
  *
  * @example
  * rowFilterParams({ ...NO_ROW_FILTERS, date: "2026-10-05", cadence: "Weekly" }) // → { from: "2026-10-05", to: "2026-10-05", cadence: "Weekly" }
- * rowFilterParams({ ...NO_ROW_FILTERS, month: "10", year: "2026" })             // → { from: "2026-10-01", to: "2026-10-01" }
+ * rowFilterParams({ ...NO_ROW_FILTERS, month: "10", year: "2026" })             // → { from: "2026-10-01", to: "2026-10-31" }
+ * rowFilterParams({ ...NO_ROW_FILTERS, month: "02", year: "2028" })             // → { from: "2028-02-01", to: "2028-02-29" }
  * rowFilterParams({ ...NO_ROW_FILTERS, year: "2026" })                           // → { from: "2026-01-01", to: "2026-12-31" }
  * rowFilterParams({ ...NO_ROW_FILTERS, month: "10" })                           // → {}
  */
 export function rowFilterParams(filters: Sfr3RowFilters): { from?: string; to?: string; cadence?: string } {
-  const day = filters.date || (filters.month && filters.year ? `${filters.year}-${filters.month}-01` : "");
-  const range = day ? { from: day, to: day } : filters.year ? { from: `${filters.year}-01-01`, to: `${filters.year}-12-31` } : {};
+  const range = filters.date
+    ? { from: filters.date, to: filters.date }
+    : filters.month && filters.year
+      ? monthRange(filters.year, filters.month)
+      : filters.year
+        ? { from: `${filters.year}-01-01`, to: `${filters.year}-12-31` }
+        : {};
   return {
     ...range,
     ...(filters.cadence ? { cadence: filters.cadence } : {}),
   };
+}
+
+/**
+ * The first and last day of a month (`01`..`12`), as `YYYY-MM-DD`.
+ *
+ * @example
+ * monthRange("2026", "04") // → { from: "2026-04-01", to: "2026-04-30" }
+ */
+export function monthRange(year: string, month: string): { from: string; to: string } {
+  // Day 0 of the next month is the last day of this one (UTC, so no time zone moves it).
+  const lastDay = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+  return { from: `${year}-${month}-01`, to: `${year}-${month}-${String(lastDay).padStart(2, "0")}` };
 }
 
 export function hasRowFilters(filters: Sfr3RowFilters): boolean {

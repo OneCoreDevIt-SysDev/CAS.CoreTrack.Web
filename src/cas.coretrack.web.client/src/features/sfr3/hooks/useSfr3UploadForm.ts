@@ -14,7 +14,8 @@ const FIELDS = Object.keys(sfr3UploadSchema.fields);
  * The upload dialog (old UploadDialog.jsx / ScorecardAggregateUploadDialog.jsx): one .xlsx, posted as multipart to
  * api/sfr3/imports/metrics | aggregates. On success the answer IS the batch, handed to `onImported` so the result dialog
  * shows its counts and failed rows at once (BR-SFR3-006). A 400 (`File`) lands on the file field; anything else
- * (403, 409 when another import saved the same rows) stays in the dialog as an alert so the file can be sent again.
+ * (403, 409 when another import is running or saved the same rows) stays in the dialog as an alert so the file can be
+ * sent again.
  */
 export function useSfr3UploadForm(kind: Sfr3RowType, onImported: (batch: Sfr3ImportBatchDetailDto) => void, onClose: () => void) {
   const metrics = useImportSfr3Metrics();

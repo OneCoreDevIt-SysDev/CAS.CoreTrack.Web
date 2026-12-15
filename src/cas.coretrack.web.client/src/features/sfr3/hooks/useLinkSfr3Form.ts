@@ -17,7 +17,8 @@ const FIELDS = Object.keys(sfr3LinkSchema.fields);
  * Link one unmatched row to an employee (BR-SFR3-004, ruling R11): Department, then Business Unit (the roster team),
  * then the employee, from the SFR3 roster pickers (ruling R18; never the caller, BR-ACC-004). POST
  * api/sfr3/unmatched/{id}/link with the row's own type. A 400 lands on the employee field; a 404 (the row was replaced
- * by a newer import) or 409 (already linked, or the employee left the roster) shows in the dialog and refreshes the lists.
+ * by a newer import) or 409 (already linked, the employee left the roster, or a self-link the picker never offers)
+ * shows in the dialog and refreshes the lists.
  */
 export function useLinkSfr3Form(row: Sfr3UnmatchedRowDto, onDone: () => void) {
   const link = useLinkSfr3Row();
