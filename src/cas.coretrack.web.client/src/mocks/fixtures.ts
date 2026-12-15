@@ -36,6 +36,7 @@ export const MOCK_ROLE_PERMISSIONS = {
     "ovrsettings.view", "ovrsettings.create", "ovrsettings.edit", "ovrsettings.delete",
     "policy.view", "policy.create", "policy.edit", "policy.delete", "policy.sign", "policy.acknowledge",
     "filemanager.view", "filemanager.create", "filemanager.edit", "filemanager.delete",
+    "sfr3.view", "sfr3.create",
   ],
   readonly: ["systemsettings.view"],
   hr: ["global.view", "performanceevaluation.view"],

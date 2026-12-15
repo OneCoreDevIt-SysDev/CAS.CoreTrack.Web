@@ -42,6 +42,7 @@ import OvrDetailPage from "@features/violationReports/pages/OvrDetailPage";
 import OvrEditPage from "@features/violationReports/pages/OvrEditPage";
 import OvrEntryPage from "@features/violationReports/pages/OvrEntryPage";
 import OvrSettingsPage from "@features/violationReports/setup/pages/OvrSettingsPage";
+import Sfr3DashboardPage from "@features/sfr3/pages/Sfr3DashboardPage";
 import { HrModeShell } from "@shared/coretrack/components/HrModeShell";
 
 export const router = createBrowserRouter(
@@ -199,6 +200,12 @@ export const router = createBrowserRouter(
                 {
                   element: <PermissionGuard permission="filemanager.view" />,
                   children: [{ path: ROUTES.fileManager, element: <FileManagerPage /> }],
+                },
+                // SFR3 Analytics (Plan 08). Every Sfr3Controller read is sfr3.view; the import and link controls inside
+                // the page check sfr3.create. The server also refuses anyone outside Admin, OM and BPM (BR-SFR3-001, 403).
+                {
+                  element: <PermissionGuard permission="sfr3.view" />,
+                  children: [{ path: ROUTES.sfr3Analytics, element: <Sfr3DashboardPage /> }],
                 },
                 // Dev-only component showcase. `import.meta.env.DEV` is the literal `false` in a
                 // production build, so this branch and its lazy import are dropped from the bundle.
