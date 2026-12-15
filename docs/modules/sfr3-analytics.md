@@ -186,8 +186,9 @@ Real values; test names follow the ID, for example `BR_SFR3_002_Score80_IsGreen`
 - BR-SFR3-001: Given a Team Lead, when they POST an import or a link, then 403.
 - BR-SFR3-001: Given a caller who holds `sfr3.create` but is not Admin, OM or BPM, then 403
   (`ScopePolicies.Sfr3`).
-- BR-SFR3-001: Given an Admin previewing a Team Lead, when they import or link, then refused
-  (ADR 0007); a read still works.
+- BR-SFR3-001: Given an Admin previewing Agent or HR Personnel (the only preview types, ADR 0007),
+  when they read, then 403 (no `sfr3.view` in the preview); when they import or link, then 409
+  "Preview is read-only" (ISS-016).
 - BR-SFR3-002: Given a score of 80, then Green; 79.99, then Yellow; 60, then Yellow; 59.99, then
   Red; 0, then Red; no score (null), then Grey.
 - BR-SFR3-002: Given a score of 79.999 stored as DECIMAL(6,3), then Yellow (no rounding to 80).
