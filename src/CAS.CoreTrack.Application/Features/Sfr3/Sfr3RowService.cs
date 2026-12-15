@@ -1,6 +1,8 @@
+using CAS.CoreTrack.Application.Common.Access;
 using CAS.CoreTrack.Application.Common.Exceptions;
 using CAS.CoreTrack.Application.Common.Interfaces;
 using CAS.CoreTrack.Application.Common.Models;
+using CAS.CoreTrack.Application.Features.Shared.Roster;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.App;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Sfr3;
 
@@ -14,7 +16,8 @@ namespace CAS.CoreTrack.Application.Features.Sfr3;
 public sealed class Sfr3RowService(
 	IUnitOfWork unitOfWork,
 	IDataTableBuilder dataTable,
-	ICurrentUser currentUser) : ISfr3RowService
+	ICurrentUser currentUser,
+	IRosterPickerService pickers) : ISfr3RowService
 {
 	public const string AlreadyLinkedMessage = "This row already has an employee. Only an unmatched row can be linked.";
 	public const string NotOnRosterMessage = "The employee is not on the active Team Roster.";
@@ -211,6 +214,32 @@ public sealed class Sfr3RowService(
 		// BR-SFR3-004: the same source as the import's match, an ACTIVE app.EmployeeRosters row (read only).
 		if (!await unitOfWork.Repository<EmployeeRoster>().ExistsAsync(r => r.EmployeeId == employeeId && r.IsActive, ct))
 			throw new ConflictException(NotOnRosterMessage);
+	}
+
+	// ---- the link's employee picker (ruling R18) ------------------------------------------------
+
+	// The Team Roster pickers (ADR 0011) as the record modules use them, under ScopePolicies.Sfr3: Admin, OM and BPM reach
+	// every active roster row on an active team (the link itself accepts any active roster row), everyone else none.
+	// BR-SFR3-001 first, so a caller outside Admin, OM and BPM gets 403 rather than an empty list. The picker never offers
+	// the caller (BR-ACC-004), so nobody can link a row to themselves from the UI; the link endpoint does not refuse it.
+
+	public async Task<ApiResponse<List<DropDownDto>>> GetLinkDepartmentsAsync(CancellationToken ct = default)
+	{
+		await currentUser.EnsureSfr3AccessAsync(ct); // BR-SFR3-001
+		return await pickers.GetDepartmentsAsync(ScopePolicies.Sfr3, ct);
+	}
+
+	public async Task<ApiResponse<List<DropDownDto>>> GetLinkBusinessUnitsAsync(int departmentId, CancellationToken ct = default)
+	{
+		await currentUser.EnsureSfr3AccessAsync(ct); // BR-SFR3-001
+		return await pickers.GetBusinessUnitsAsync(ScopePolicies.Sfr3, departmentId, ct);
+	}
+
+	public async Task<ApiResponse<List<DropDownDto>>> GetLinkEmployeesAsync(int departmentId, int businessUnitId,
+		CancellationToken ct = default)
+	{
+		await currentUser.EnsureSfr3AccessAsync(ct); // BR-SFR3-001
+		return await pickers.GetEmployeesAsync(ScopePolicies.Sfr3, departmentId, businessUnitId, ct);
 	}
 
 	// ---- helpers -------------------------------------------------------------------------------

@@ -261,6 +261,9 @@ Plan 08 rulings R1, R6, R7, R11. Built in Task 3 (`Sfr3Controller`, `Sfr3ImportS
 | GET | `/api/sfr3/imports/{id}` | `sfr3.view` | One batch with its counts and `issues` (from `ErrorsJson`); 404 when there is none |
 | GET | `/api/sfr3/unmatched` | `sfr3.view` | Current rows with no employee id from BOTH tables, paged, newest period first; each row has `type` (`metrics` or `aggregates`) and `id` (MetricId or AggregateId), `period`, `cadence`; `type=metrics` or `type=aggregates` narrows to one table |
 | POST | `/api/sfr3/unmatched/{id}/link` | `sfr3.create` | Body `{ "type": "metrics" \| "aggregates", "employeeId": n }` (the type says which table `{id}` is in). Sets `EmployeeId` on that current row only; never writes the roster (BR-SFR3-004, R11). 404: no current row of that type and id (a retired copy included); 409: the row already has an employee, or the employee has no active `app.EmployeeRosters` row; 400: a bad type |
+| GET | `/api/sfr3/dropdowns/departments` | `sfr3.create` | The link's employee picker, step 1 (ruling R18): the departments of the active Team Roster teams (ADR 0011, `IRosterPickerService` under `ScopePolicies.Sfr3`, so Admin, OM and BPM reach every roster row). 403 for anyone outside Admin, OM and BPM (BR-SFR3-001), not an empty list |
+| GET | `/api/sfr3/dropdowns/business-units?departmentId=` | `sfr3.create` | Step 2: the active roster teams in that department |
+| GET | `/api/sfr3/dropdowns/employees?departmentId=&businessUnitId=` | `sfr3.create` | Step 3: the active roster members of that team who are active in HRIS, never the caller (BR-ACC-004); `businessUnitId` is required |
 | GET | `/api/sfr3/metrics` | `sfr3.view` | Read-only list of current Performance Metric rows (Id, EmployeeId, SystemName, StartOfPeriod, Cadence, PerformanceScore, Team, SubTeam, Notes, ImportBatchId), paged, newest period first by default; filters `from`, `to` (inclusive, on StartOfPeriod), `cadence`, `team` (exact), `search` (name, team, sub-team, cadence) |
 | GET | `/api/sfr3/aggregates` | `sfr3.view` | Read-only list of current Scorecard Aggregate rows (Id, EmployeeId, SystemName, Month, Team, SubTeam, Color, PerformanceScore, ScorecardCadence, ImportBatchId), same paging and filters on Month; `search` also covers Color |
 | GET | `/api/sfr3/dashboard?grain=&period=` | `sfr3.view` | `Sfr3DashboardDto` from the pure `Sfr3Analytics` (Task 4; see "Dashboard read model" below): the selected period and its coverage note, the period list for the dropdown, then one section per tab (`overview`, `teams`, `employees`, `trends`, `deepDives`) (BR-SFR3-002, BR-SFR3-003). `grain` = `Month` (default), `Quarter` or `Year`, case-insensitive; `period` = the grain's key (`2026-06`, `2026-Q2`, `2026`) or a month `yyyy-MM` at any grain; empty = the default period. 400 (`grain` / `period` in `errors`) for anything else; a well-formed period with no data falls back to the default |
@@ -270,7 +273,7 @@ The two lists show current rows only: BR-SFR3-005 says older copies are never sh
 are `Sfr3Permissions.View` / `Sfr3Permissions.Create` on the server; the client must use the same
 `sfr3.view` / `sfr3.create`.
 
-Reads need `sfr3.view`; the two imports and the link need `sfr3.create` (and the Admin, OM or BPM
+Reads need `sfr3.view`; the two imports, the link and the link's three picker GETs need `sfr3.create` (and the Admin, OM or BPM
 check, BR-SFR3-001). There is no PUT or DELETE on any imported row (BR-SFR3-007). The old routes, for reference:
 `POST api/sfr3/import`, `POST api/sfr3/dashboard`, `POST api/sfr3scorecardaggregate/import`,
 `POST api/sfr3scorecardaggregate/dashboard`.
@@ -421,6 +424,11 @@ To be filled in as the plan is built (Tasks 2 onward). Recorded so far:
   with the same name are one match, not ambiguous. The link uses the same test for the employee.
 - Unreadable score: the old Performance Metrics import stored a non-numeric score as no score;
   CoreTrack rejects the row (ruling R13, open question (bg)). An empty score is still no score.
+- Link picker (ruling R18): the employee list never offers the caller (BR-ACC-004), so an uploader cannot
+  link a row to themselves from the UI; another Admin, OM or BPM has to. The link endpoint itself does not
+  refuse it. The picker also needs an active roster TEAM with a department and the person active in HRIS,
+  which is narrower than the link's own check (any active `app.EmployeeRosters` row), so a person on an
+  inactive team or a team with no department can be linked only through the API.
 - The Sfr3Import file purpose (`FilePurposes`) still lists `csv` for the deferred file storage; the
   import itself refuses `.csv` (ruling R5).
 

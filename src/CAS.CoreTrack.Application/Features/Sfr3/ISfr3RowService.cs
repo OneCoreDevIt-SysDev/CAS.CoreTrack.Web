@@ -21,4 +21,16 @@ public interface ISfr3RowService
 
 	/// <summary>Sets EmployeeId on that one current, unmatched row; never writes the roster.</summary>
 	Task<ApiResponse> LinkAsync(int id, LinkSfr3RowRequest request, CancellationToken ct = default);
+
+	// The link's employee picker (Plan 08 ruling R18): the Team Roster pickers (ADR 0011) under ScopePolicies.Sfr3, after
+	// the BR-SFR3-001 check. Admin, OM and BPM reach every roster row; the caller is never listed (BR-ACC-004).
+
+	/// <summary>The departments of the active roster teams.</summary>
+	Task<ApiResponse<List<DropDownDto>>> GetLinkDepartmentsAsync(CancellationToken ct = default);
+
+	/// <summary>The active roster teams in the department.</summary>
+	Task<ApiResponse<List<DropDownDto>>> GetLinkBusinessUnitsAsync(int departmentId, CancellationToken ct = default);
+
+	/// <summary>The employees on that roster team, never the caller.</summary>
+	Task<ApiResponse<List<DropDownDto>>> GetLinkEmployeesAsync(int departmentId, int businessUnitId, CancellationToken ct = default);
 }

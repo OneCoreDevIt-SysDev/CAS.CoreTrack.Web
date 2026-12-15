@@ -85,6 +85,50 @@ public sealed class Sfr3RowServiceTests : IDisposable
 		Assert.Equal(1, _sfr3.Count("PerformanceMetrics", "EmployeeId IS NULL"));
 	}
 
+	// ---- the link's employee picker (ruling R18) ------------------------------------------------
+
+	[Fact]
+	public async Task R18_admin_gets_the_roster_cascade_for_the_link_never_themselves()
+	{
+		// The Admin is also rostered on RosterAlpha: the picker still never offers them (BR-ACC-004).
+		_sfr3.Db.Roster(ScorecardDb.Admin, ScorecardDb.RosterAlpha, ScorecardDb.TlA);
+
+		var departments = await Rows(async s => (await s.GetLinkDepartmentsAsync()).Data!);
+		Assert.Equal([ScorecardDb.OtherDepartment, ScorecardDb.Sfr3Department], departments.Select(d => d.Id).Order());
+
+		var units = await Rows(async s => (await s.GetLinkBusinessUnitsAsync(ScorecardDb.Sfr3Department)).Data!);
+		Assert.Equal([ScorecardDb.RosterAlpha], units.Select(u => u.Id));
+
+		// Every active roster member of the team the HRIS directory holds as active; the caller left out.
+		var employees = await Rows(async s =>
+			(await s.GetLinkEmployeesAsync(ScorecardDb.Sfr3Department, ScorecardDb.RosterAlpha)).Data!);
+		Assert.Equal([ScorecardDb.Agent10, ScorecardDb.Agent11], employees.Select(e => e.Id));
+		Assert.DoesNotContain(ScorecardDb.Admin, employees.Select(e => e.Id));
+	}
+
+	[Theory]
+	[InlineData(OperationsManager)]
+	[InlineData(BusinessProcessManager)]
+	public async Task R18_om_and_bpm_reach_every_roster_team(string code)
+	{
+		var units = await _sfr3.Rows(ScorecardDb.TlA, async s => (await s.GetLinkBusinessUnitsAsync(ScorecardDb.OtherDepartment)).Data!, code);
+		Assert.Equal([ScorecardDb.RosterBravo], units.Select(u => u.Id));
+	}
+
+	[Theory]
+	[InlineData(TeamLead)]
+	[InlineData(HrPersonnel)]
+	[InlineData(Agent)]
+	public async Task BR_SFR3_001_the_link_pickers_refuse_a_caller_outside_admin_om_bpm(string code)
+	{
+		// A Team Lead reaches RosterAlpha under every record policy; under SFR3 they are refused, not given an empty list.
+		await Assert.ThrowsAsync<ForbiddenException>(() => _sfr3.Rows(ScorecardDb.TlA, s => s.GetLinkDepartmentsAsync(), code));
+		await Assert.ThrowsAsync<ForbiddenException>(() =>
+			_sfr3.Rows(ScorecardDb.TlA, s => s.GetLinkBusinessUnitsAsync(ScorecardDb.Sfr3Department), code));
+		await Assert.ThrowsAsync<ForbiddenException>(() =>
+			_sfr3.Rows(ScorecardDb.TlA, s => s.GetLinkEmployeesAsync(ScorecardDb.Sfr3Department, ScorecardDb.RosterAlpha), code));
+	}
+
 	// ---- unmatched -----------------------------------------------------------------------------
 
 	[Fact]

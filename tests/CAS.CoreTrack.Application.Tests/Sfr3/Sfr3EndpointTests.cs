@@ -45,8 +45,11 @@ public sealed class Sfr3EndpointTests
 	{
 		foreach (var action in Actions())
 		{
-			var verb = action.GetCustomAttributes<HttpMethodAttribute>().Single().HttpMethods.Single();
-			var expected = verb == "GET" ? "sfr3.view" : "sfr3.create";
+			var http = action.GetCustomAttributes<HttpMethodAttribute>().Single();
+			var verb = http.HttpMethods.Single();
+			// Ruling R18: the link's employee pickers are GETs only the link uses, so they need sfr3.create like the link.
+			var linkPicker = (http.Template ?? string.Empty).StartsWith("dropdowns/", StringComparison.Ordinal);
+			var expected = verb == "GET" && !linkPicker ? "sfr3.view" : "sfr3.create";
 			Assert.True(PermissionOf(action) == expected, $"{action.Name}: expected {expected}, found {PermissionOf(action)}");
 		}
 		Assert.Equal(("sfr3.view", "sfr3.create"), (Sfr3Permissions.View, Sfr3Permissions.Create));
@@ -63,7 +66,8 @@ public sealed class Sfr3EndpointTests
 	{
 		Assert.Equal("api/sfr3", typeof(Sfr3Controller).GetCustomAttribute<RouteAttribute>()!.Template);
 		Assert.Equal(
-			[("GET", "aggregates"), ("GET", "dashboard"), ("GET", "imports"), ("GET", "imports/{id:int}"), ("GET", "metrics"),
+			[("GET", "aggregates"), ("GET", "dashboard"), ("GET", "dropdowns/business-units"), ("GET", "dropdowns/departments"),
+			 ("GET", "dropdowns/employees"), ("GET", "imports"), ("GET", "imports/{id:int}"), ("GET", "metrics"),
 			 ("GET", "unmatched"), ("POST", "imports/aggregates"), ("POST", "imports/metrics"), ("POST", "unmatched/{id:int}/link")],
 			Routes().OrderBy(r => r.Verb).ThenBy(r => r.Template, StringComparer.Ordinal));
 	}

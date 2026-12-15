@@ -4,11 +4,13 @@ using CAS.CoreTrack.Web.Server.Authorization;
 using CAS.CoreTrack.Web.Server.Extensions;
 using CAS.CoreTrack.Web.Server.Filters;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace CAS.CoreTrack.Web.Server.Controllers;
 
 /// <summary>
-/// SFR3 Analytics (Plan 08). Reads carry <c>sfr3.view</c>, the two imports and the link <c>sfr3.create</c> (BR-SFR3-001,
+/// SFR3 Analytics (Plan 08). Reads carry <c>sfr3.view</c>, the two imports, the link and the link's three employee-picker
+/// GETs <c>sfr3.create</c> (BR-SFR3-001,
 /// 403 when missing); the services also refuse any caller outside Admin, OM and BPM (<c>ScopePolicies.Sfr3</c>, 403).
 /// No action is <c>[ReadDuringPreview]</c>: every read is a GET, and an Admin preview refuses the POSTs (ADR 0007).
 /// BR-SFR3-007: imported rows are never edited or deleted, so this controller has no PUT, PATCH or DELETE (a reflection
@@ -71,6 +73,30 @@ public class Sfr3Controller(ISfr3ImportService imports, ISfr3RowService rows, IS
 	[HasPermission(Sfr3Permissions.Create)]
 	public async Task<ActionResult<ApiResponse>> Link(int id, [FromBody] LinkSfr3RowRequest request, CancellationToken ct) =>
 		Ok(await rows.LinkAsync(id, request, ct));
+
+	// The link's employee picker (ruling R18): the Team Roster pickers (ADR 0011) under ScopePolicies.Sfr3, with Coaching's
+	// route shapes. Gated by sfr3.create, as only the link uses them; the service checks BR-SFR3-001 first. The caller is
+	// never listed (BR-ACC-004).
+
+	[HttpGet("dropdowns/departments")]
+	[NoStore]
+	[HasPermission(Sfr3Permissions.Create)]
+	public async Task<ActionResult<ApiResponse<List<DropDownDto>>>> GetDepartments(CancellationToken ct) =>
+		Ok(await rows.GetLinkDepartmentsAsync(ct));
+
+	[HttpGet("dropdowns/business-units")]
+	[NoStore]
+	[HasPermission(Sfr3Permissions.Create)]
+	public async Task<ActionResult<ApiResponse<List<DropDownDto>>>> GetBusinessUnits(
+		[FromQuery] int departmentId, CancellationToken ct) =>
+		Ok(await rows.GetLinkBusinessUnitsAsync(departmentId, ct));
+
+	[HttpGet("dropdowns/employees")]
+	[NoStore]
+	[HasPermission(Sfr3Permissions.Create)]
+	public async Task<ActionResult<ApiResponse<List<DropDownDto>>>> GetEmployees(
+		[FromQuery] int departmentId, [FromQuery, BindRequired] int businessUnitId, CancellationToken ct) =>
+		Ok(await rows.GetLinkEmployeesAsync(departmentId, businessUnitId, ct));
 
 	/// <summary>Read-only Performance Metrics list (ruling R6): current rows, <c>from</c>/<c>to</c>/<c>cadence</c>/<c>team</c>/search, paged.</summary>
 	[HttpGet("metrics")]
