@@ -12,7 +12,8 @@ const FIELDS = Object.keys(assignmentSchema.fields);
 /**
  * Assign to Team / Edit Assignment (old EmployeeRosterFormDialog): the employee is the row's and never changes; the
  * team is required; the own team lead is optional (none = the team's default lead reaches the employee). Picking a
- * team fills an empty Team Lead with that team's default lead, as the old dialog did. POST api/evr/employee-rosters
+ * team never fills the Team Lead (ruling R35a, unlike the old dialog): a pinned default lead would keep reach in every
+ * module after the team's default changes, and would follow the employee to another team. POST api/evr/employee-rosters
  * for an unassigned employee, PUT api/evr/employee-rosters/{id} otherwise. The server's 409s (a deleted team, an
  * employee or lead no longer active, already assigned) show in the dialog (rulings R27-R29); a reassignment keeps the
  * employee's SFR3 system name on the server (R28), so nothing extra is sent.
@@ -46,13 +47,9 @@ export function useAssignmentForm(row: EvrEmployeeRosterDto, teams: readonly Evr
     },
   });
 
+  /** Only the team changes; the Team Lead (None, a picked lead, or the existing own lead) stays as it is (R35a). */
   function changeTeam(id: number | null) {
     form.setValue("teamId", id ?? 0, { shouldValidate: form.formState.isSubmitted });
-    const next = teams.find((t) => t.teamId === id);
-    const fallbackLead = next?.defaultTeamLeadId;
-    if (form.getValues("teamLeadId") === 0 && fallbackLead && fallbackLead !== row.employeeId) {
-      form.setValue("teamLeadId", fallbackLead, { shouldValidate: form.formState.isSubmitted });
-    }
   }
 
   function changeLead(id: number) {
