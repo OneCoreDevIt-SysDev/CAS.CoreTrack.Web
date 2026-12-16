@@ -430,11 +430,16 @@ BR-EVR-007 (Team Roster):
 - Given an employee already assigned to an active team, when they are assigned again, then 409 "This employee is
   already assigned to a team. Edit their existing assignment instead."
 - Given team lead id equal to the employee id, then 400 "An employee cannot be their own team lead."; given a
-  deleted team, then 400 "The selected team does not exist or has been deleted."
-- Given an assignment edited with a different employee id in the body, then the employee is unchanged.
+  deleted team, then 409 "The selected team does not exist or has been deleted."; given an employee who is not an
+  active operations employee, then 409 "Only active operations employees can be assigned to a team."; given a new
+  team lead (or default team lead) who is not an active employee, then 409 "The selected team lead is not an active
+  employee."
+- Given an assignment edited with a different employee id in the body, then the employee, `EmployeeName` and
+  `EmployeeSystemName` are unchanged.
 - Given an assignment removed, then `IsActive = 0`, the employee drops out of team reach and a record about
   them is refused with BR-ACC-010's 409.
-- Given a caller with `evr.view` only, when they POST, PUT or DELETE a team or an assignment, then 403.
+- Given a caller with `evr.view` only, when they read the Roster or Team Roster, or POST, PUT or DELETE a team or an
+  assignment, then 403; given a caller holding `evr.roster` through a type that does not reach every trainee, then 403.
 
 BR-EVR-008 (nothing deleted):
 
@@ -454,12 +459,12 @@ Reach per access type is BR-EVR-001 (and BR-ACC-001). Grants are in
 
 | Role / access type | Permission string | What it allows |
 |--------------------|-------------------|----------------|
-| Admin, OM, BPM, DL, STL, TL, Agent | `evr.view` | Read in scope: Tracker, Trainee Detail, Violation Reports, Certification Summary, Roster, Team Roster, rule sets (an Agent only their own Issued and Signed EVRs) |
+| Admin, OM, BPM, DL, STL, TL, Agent | `evr.view` | Read in scope: Tracker, Trainee Detail, Violation Reports, Certification Summary, rule sets (an Agent only their own Issued and Signed EVRs) |
 | Admin, OM, BPM | `evr.enrol` | Add, remove (Excluded) and extend a trainee |
 | Admin, OM, BPM | `evr.detect` | Run detection, read runs |
 | Admin, OM, BPM | `evr.edit` | Raise a manual EVR, override sanction, regenerate memo, send / resend / void signing, mark reviewed |
 | Admin, OM, BPM | `evr.approve` | Approve (single and bulk), issue, revert, cancel |
-| Admin, OM, BPM | `evr.roster` | Team Roster teams and assignments (BR-EVR-007) |
+| Admin, OM, BPM | `evr.roster` | Read the Roster and Team Roster; maintain Team Roster teams and assignments (BR-EVR-007; the two menus are granted to exactly these types) |
 | Admin | `evr.settings` | New rule set version; recompute a certification summary |
 | Admin, DL, STL, TL | `evr.note` | EVR notes and trainee remarks (OM and BPM: open question (f)) |
 | Admin, DL, STL, TL | `evr.team` | Team Violation Reports, memo, bulk sign as head, bulk cancel of Issued EVRs (OM and BPM: open question (f)) |
@@ -520,10 +525,12 @@ The old route is in the last column; ids are ids of the named entity (an enrolme
 | POST | `api/evr/rule-sets` | `evr.settings` | New rule set version | `EvrRuleSet` |
 | GET | `api/evr/certifications`, `.../{enrolmentId}` | `evr.view` | Summary list, one summary (the old Excel export is deferred, ruling R24) | `EvrCertification` |
 | POST | `api/evr/certifications/{enrolmentId}/recompute` | `evr.settings` | Admin recompute (reason) | `.../recompute` |
-| GET | `api/evr/roster` | `evr.view` | Roster page (view-only list of operations employees) | `Roster` |
-| GET | `api/evr/roster-teams`, `.../{id}` | `evr.view` | Team Roster teams | `RosterTeams` |
+| GET | `api/evr/roster` | `evr.roster` | Roster page (view-only list of operations employees) | `Roster` |
+| GET | `api/evr/roster-teams`, `.../{id}` | `evr.roster` | Team Roster teams | `RosterTeams` |
+| GET | `api/evr/roster-teams/departments` | `evr.roster` | Department picker of the team form (active HRIS departments) | (global department dropdown) |
 | POST, PUT, DELETE | `api/evr/roster-teams`, `.../{id}` | `evr.roster` | Add, edit, soft delete a team (BR-EVR-007) | `RosterTeams` |
-| GET | `api/evr/employee-rosters`, `.../{id}` | `evr.view` | Team Roster assignments | `EmployeeRosters` |
+| GET | `api/evr/employee-rosters`, `.../{id}` | `evr.roster` | Team Roster assignments (Employees tab) | `EmployeeRosters` |
+| GET | `api/evr/employee-rosters/team-lead-candidates` | `evr.roster` | Team Lead and Default Team Lead pickers (active HRIS employees) | (global employee dropdown) |
 | POST, PUT, DELETE | `api/evr/employee-rosters`, `.../{id}` | `evr.roster` | Assign, edit, soft remove (BR-EVR-007) | `EmployeeRosters` |
 
 No other DELETE exists (BR-EVR-008). The only DELETE routes are the two roster ones, which act on the shared
