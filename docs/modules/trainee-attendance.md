@@ -42,8 +42,8 @@ Carried over (verified in the old code; details and line numbers are in the rule
 - Rule set versions and their validation (BR-EVR-006; `EvrRuleSetValidator.cs`).
 - Team Roster teams and assignments (BR-EVR-007; `TeamRosterRules.cs`, `RosterTeamService.cs`,
   `EmployeeRosterService.cs`) and the view-only Roster page (`RosterService.cs`).
-- Remove from Tracker is a status, not a delete; nothing is deleted (BR-EVR-008).
-- The certification summary, its export and Admin recompute (`EvrCertificationService.cs`), the trainee
+- Remove from Tracker is a status, not a delete; no EVR record is deleted (BR-EVR-008).
+- The certification summary (export deferred, ruling R24) and Admin recompute (`EvrCertificationService.cs`), the trainee
   remarks, the extension of training (up to 90 days at a time) and the memo content (`EvrMemoContent.cs`).
 
 New or changed in CoreTrack:
@@ -133,7 +133,7 @@ the level is never drafted again.
    signing request becomes Active; the head is e-mailed.
 4. The head signs (role Head). The trainee is e-mailed.
 5. The trainee signs (role Trainee), with an optional explanation of at most 2,000 characters. The EVR
-   becomes Signed, the request Completed, and the signed copy is e-mailed.
+   becomes Signed, the request Completed, and the sender of the request (Cc the request's Cc list) is e-mailed a Signed notice, with no memo attached.
 6. Resend (head until signed, then trainee), Void (reason, at most 500 characters) and Mark reviewed
    (`evr.edit`) are the other signing actions. Bulk limits: Approve many 10, Send for signing many 10,
    team Sign many 10, team Cancel many 10 (each renders a memo).
@@ -228,25 +228,27 @@ on new rows. A cancelled EVR has no memo to regenerate (409 "A cancelled EVR has
 
 ## Pages, dialogs and row menus
 
-From the prototype (section 2) and the seeded menus (`App_Menus_And_Grants.sql:248-256`, `/trainee-attendance/...`).
-The Trainee Detail and sign pages have no menu row of their own; their routes are for the frontend task to set
-(the old portal used `/evr-attendance/trainee/{enrolmentId}`). The Trainee Detail route is
-`/trainee-attendance/trainee/{enrolmentId}` (ruling R21). The signing e-mails (Task 2c) link the sign page as
-`/trainee-attendance/sign/{reportId}` and the Signed notice links `/trainee-attendance/violation-reports`
-(`EvrSigningEmail.SignPagePath`, `ReportsPath`), so the frontend must use those two routes.
+From the prototype (section 2) and the seeded menus (`App_Menus_And_Grants.sql:248-256`). Routes are in
+`src/cas.coretrack.web.client/src/app/routes/routes.config.tsx` and `router.tsx`; every route sits under
+`/trainee-attendance` and has a route guard on the permission shown (a missing permission shows the unauthorized
+page; the server checks it again). The bare `/trainee-attendance` and `/trainee-attendance/trainee` redirect to the
+Tracker, and `/trainee-attendance/sign` redirects to My EVRs. The Trainee Detail route is fixed by ruling R21 (the
+Level 4 mail links it); the sign page and `violation-reports` are fixed by the signing e-mails
+(`EvrSigningEmail.SignPagePath`, `ReportsPath`). Trainee Detail, EVR detail and the sign page have no menu row.
 
-| Page (menu route) | Who | Contents |
-| --- | --- | --- |
-| Attendance Tracker (`tracker`) | Admin, OM, BPM, DL, STL, TL | Filters (start date range, status Active / Finalising / Completed / Excluded / All, stage 1-30, 31-60, 61-90, 91+, department, team), level tiles, one row per enrolment with day number, counters, level and latest EVR; row menu View Trainee Detail, Remove from Tracker (`evr.enrol`) |
-| Trainee Detail (from the Tracker) | same | Progress and counters with the next bound per counter; tabs Day by day, Level events, Violation reports, Remarks, Certification |
-| Violation Reports (`violation-reports`) | Admin, OM, BPM | Filters; a "Select" pill toggle that becomes "x Done"; a floating bulk bar with Approve & issue (n), Send for signing (n), Clear, x; the EVR list with signing state |
-| Certification Summary (`certification-summary`) | Admin, OM, BPM | Frozen and live rows with the day, stage and end type filters, EVR counts, export to Excel |
-| Roster (`roster`) | Admin, OM, BPM | View-only list of active operations employees |
-| Team Roster (`team-roster`) | Admin, OM, BPM | Tabs Employees and Teams (BR-EVR-007) |
-| Team Violation Reports (`team-violation-reports`) | Admin, DL, STL, TL | EVRs of the caller's team; Sign as Immediate Head, Open Memo, Cancel EVR (Issued only) |
-| My EVRs (`my-evrs`) | everyone with `evr.acknowledge` | The caller's own Issued and Signed EVRs; opens the sign page |
-| EVR sign page | the named head, the trainee | Memo, signature (and the trainee's optional explanation) |
-| Rule Settings (`rule-settings`) | Admin | Rule set versions (v1 as seeded) and New rule set version |
+| Page (route) | Permission | Who | Contents |
+| --- | --- | --- | --- |
+| Attendance Tracker (`/tracker`) | `evr.view` | Admin, OM, BPM, DL, STL, TL | Filters (start date range, status Active / Finalising / Completed / Excluded / All, stage 1-30, 31-60, 61-90, 91+, department, team), level tiles, one row per enrolment with day number, counters, level and latest EVR; Add trainee and Run detection (`evr.enrol`, `evr.detect`); row menu View Trainee Detail, Remove from Tracker (`evr.enrol`) |
+| Trainee Detail (`/trainee/{enrolmentId}`) | `evr.view` | same | Progress and counters with the next bound per counter; tabs Day by day, Level events, Violation reports (links to the EVR detail), Remarks, Certification |
+| Violation Reports (`/violation-reports`) | `evr.view` (actions `evr.approve`, `evr.edit`) | Admin, OM, BPM | Filters (Cancelled hidden by default, R11); a "Select" pill toggle that becomes "x Done"; a floating bulk bar with Approve & issue (n), Send for signing (n), Clear, x; the EVR list with signing state |
+| EVR detail (`/violation-reports/{reportId}`) | `evr.view` (actions as above; Override `evr.edit`) | Admin, OM, BPM, and others who reach the EVR | The EVR with signatures, signing requests, notes and history; the lifecycle actions; Override on a Draft Ready EVR (this is the only place Override is offered); memo download |
+| Certification Summary (`/certification-summary`) | `evr.view` (Recompute `evr.settings`) | Admin, OM, BPM | Frozen and live rows with the day, stage and end type filters and EVR counts; no Excel export (deferred, R24) |
+| Roster (`/roster`) | `evr.roster` | Admin, OM, BPM | View-only list of active operations employees |
+| Team Roster (`/team-roster`) | `evr.roster` | Admin, OM, BPM | Tabs Employees and Teams (BR-EVR-007) |
+| Team Violation Reports (`/team-violation-reports`) | `evr.team` (View EVR Detail also needs `evr.view`) | Admin, DL, STL, TL | EVRs of the caller's team; Sign as Immediate Head, Open Memo, Cancel EVR (Issued only); bulk Sign as head and Cancel |
+| My EVRs (`/my-evrs`) | `evr.acknowledge` | everyone holding it | Tabs "My EVRs" (all the caller's own Issued and Signed EVRs, ISS-025) and "To sign" (with "Include EVRs I already signed"); opens the sign page |
+| EVR sign page (`/sign/{reportId}`) | `evr.acknowledge` | the named head, the trainee | Memo preview (iframe, with Download), the signature and, for the trainee, an optional explanation; a reached non-signer gets 403 |
+| Rule Settings (`/rule-settings`) | `evr.settings` | Admin | Rule set versions (v1 as seeded) and New rule set version |
 
 Dialogs: Add trainee, Remove, Extend training, Raise EVR, Run detection, Approve with signature, reason
 dialogs (revert, cancel, void, mark reviewed), Send for signing, New rule set version.
@@ -271,7 +273,7 @@ See `docs/BUSINESS-RULES.md`.
 - BR-EVR-005: Level 4 alert to the configured recipients.
 - BR-EVR-006: rule set per campaign, else global; versions never edited.
 - BR-EVR-007: Team Roster teams and assignments (shared `app` tables).
-- BR-EVR-008: nothing is deleted.
+- BR-EVR-008: no EVR record is deleted; signatures are removed after a history row.
 - Shared: BR-ACC-001 to BR-ACC-005, BR-ACC-010, BR-SIG-006, BR-SIG-007.
 
 ### Acceptance criteria
@@ -309,6 +311,9 @@ BR-EVR-002 (state machine):
   Approver signature is gone, the level event is Pending again and the `EVR-` number is unchanged.
 - Given an Issued EVR with an Active signing request and a Head signature, when it is reverted, then the
   request is Voided, the Head signature is gone and the EVR is Draft Ready.
+- Given that revert, then each removed signature (Approver, Head, Trainee) has an `evr.Histories` row, action
+  `SignatureRemoved`, written before the row is removed, whose detail holds the role, signer name, signer id,
+  signed time and the reason (ruling R11).
 - Given an EVR in any of Draft Ready, Approved, Issued or Signed, when `cancel` is called with a reason, then
   Cancelled; with a blank reason, then 400 and nothing changes.
 - Given an EVR with `NeedsReview` set, when `approve` is called, then 409 "This EVR needs review. Cancel it or
@@ -348,14 +353,15 @@ BR-EVR-003 (when an EVR is drafted):
   (`CancelReason` "Withdrawn by detection", history `DraftCancelled`), and a new Level 1 event and
   `Draft Ready` EVR are created.
 - Given a Level 2 EVR that is Approved and an absence later excused, when detection runs, then its level event
-  is NeedsReview, the EVR stays Approved and `NeedsReview = 1`; when Mark reviewed is done, then
-  `NeedsReview = 0`, `ReviewedAt` is set, and the next run with unchanged data does not flag it again.
+  is NeedsReview (not Withdrawn: an event whose EVR was already acted on is flagged, never withdrawn; Withdrawn
+  is the status of an event whose draft is cancelled), the EVR stays Approved and `NeedsReview = 1`; when Mark reviewed is done, then `NeedsReview = 0`, `ReviewedAt`
+  is set, and the next run with unchanged data does not flag it again.
 - Given a reverted EVR that holds `EVR-2026-0004` whose level event is Withdrawn by a correction, then the EVR
   is never cancelled by detection, only flagged `NeedsReview = 1`; a Withdrawn event is the status a cancelled
   draft's level event has, so a test can assert it on both paths (the NeedsReview event stays NeedsReview).
 - Given an EVR cancelled while its level event was Pending, when detection runs again at the same level, then
   no new level event or EVR (the event is Consumed).
-- Given detection run twice on unchanged data, then the second run creates, updates and removes nothing.
+- Given detection run twice on unchanged data, then the second run creates, updates and cancels nothing.
 - Given a Late day exactly on the grace boundary (grace 0, clock-in equal to the scheduled start), then On
   time; one minute later, then Late with 1 minute; given an approved shift change, then lateness is measured
   from the changed start.
@@ -551,23 +557,58 @@ policy filters and counters of the old DTOs, and the scheduled trigger.
 - Team Roster (`app.RosterTeams`, `app.EmployeeRosters`): team reach, default head, Business Unit.
 - Signature lifecycle (BR-SIG-006, BR-SIG-007) and the shared signature image handling.
 - Application services: `IApplicationSettingsService` (`EvrLevel4AlertRecipients`), `IEmailSender`
-  (head and trainee requests, signed copy, Level 4 alert), `IPdfRenderer` (the memo).
+  (head and trainee requests, Signed notice, Level 4 alert), `IPdfRenderer` (the memo).
 - Portal Home: the "Attendance EVR" module row links to `/trainee-attendance/my-evrs`
-  (`DashboardModuleKeys.Evr`); what it counts is open question (bs). Task 2c sources: awaiting = the caller's own
-  Issued EVRs without their trainee signature; Recent activity (ruling R30a) = every status within
-  `ScopePolicies.Evr`, except that an EVR about the caller shows only once Issued or Signed (R13 (bt)); BR-ACC-009
-  already withholds Recent activity from agent-only callers.
+  (`DashboardModuleKeys.Evr`); what it counts is open question (bs). Awaiting = the caller's own Issued EVRs
+  without their trainee signature. Recent activity (ruling R30a) covers every status within `ScopePolicies.Evr`;
+  the caller's own EVR appears there only once it is Issued or Signed (R13 (bt)); a caller who holds only the Agent
+  type gets no Recent activity at all (BR-ACC-009).
 - Plan 12 (hosted jobs): scheduled detection, if wanted (open question (bj)).
 
 ## Known gotchas
 
-<!-- The most valuable section over time. The last task of Plan 09 fills this. -->
+- **`DRAFT-` codes until the first approval.** A new EVR carries `DRAFT-YYYY-NNNN`; the permanent `EVR-` number is
+  given once, at the first approval, and a reverted EVR keeps it. The `DRAFT-` sequence counts cancelled drafts too,
+  so a code is never reused and gaps are normal. Lists hide Cancelled EVRs by default; filter the status to Cancelled
+  to see them (ruling R11).
+- **EF adds four foreign-key indexes the database does not have.** `CertificationSummaries.FinalisedRunId`,
+  `CertificationSummaries.RuleSetId`, `LevelEvents.ConsumedByReportId` and `TraineeStatuses.LastRunId`. It is
+  design-time only: `references/database/Current/*.sql` is the schema of record and migrations are never applied
+  (ruling R15; pinned by a test).
+- **Excluding a trainee leaves their open drafts.** Remove from Tracker withdraws the Pending level events but does
+  not cancel Draft Ready EVRs already raised; cancel them by hand. This is the old behaviour (ruling R25).
+- **A team deleted while someone is assigned to it** is a race that ends in the generic 409, not a clear message
+  (ruling R29; same gap in the old portal).
+- **A mail failure is not an error here.** Send for signing and Resend save first, then mail; if the
+  mail fails the call still answers 200 with the warning "The e-mail could not be sent; use Resend to try again."
+  This differs from Performance Evaluation and Scorecard, which answer 409. The head and trainee sign steps mail
+  after saving and show no warning at all. The Signed notice carries no memo
+  attachment (old portal parity). Both are open questions (ruling R30).
+- **A memo render failure after approve still approves.** The EVR becomes Approved with `MemoStatus` Failed, and
+  Issue answers 409 "Generate the memo before issuing this EVR." until Regenerate succeeds.
+- **`EvrRecentSource` implements `IRecentActivitySource` directly,** not through `RecentActivitySource<T>`, because
+  it needs the caller's employee id asynchronously. Any change to the base class flow must be mirrored in
+  `Features/Evr/EvrHomeSources.cs` (the interface's doc comment says so).
+- **Assign to Team leaves the team lead at None,** so the employee follows the team's default lead. The old portal
+  pre-filled the team's default lead on the assignment. CoreTrack does not (ruling R35a): roster rows decide reach in
+  every module (ADR 0011), and a pinned lead goes stale when the team's default lead changes.
+- **The Certification period-end filter also hides live trainees.** The server filters every row on `PeriodEndDate`;
+  the old portal applied it to finalised rows only. So the page has no default date range (ruling R35).
+- **Detection is manual only.** Someone must click Run detection (`evr.detect`); there is no daily job (ruling R5).
+  Level 4 mails go out at the end of a run, so they wait for the next click too.
+- **Override lives on the EVR detail only.** The Violation Reports row menu has no Override item (old portal
+  parity, ruling R34).
+- **Rule Settings carries the certification effect text over from the base version.** The New version dialog has no
+  field for it (old dialog parity, ruling R36).
+- **A Failed detection run answers 200** with the run; the client reads `run.status` (ruling R26).
 
 ## Open questions
 
 All are in `docs/BUSINESS-RULES.md`, "Open questions for Ralph": (f) `evr.note` and `evr.team` for OM and BPM;
-(bj) scheduled detection; (bk) memo on demand; (bl) CWD out of scope; (bm) HR access; (bn) OM and BPM reach;
+(bj) scheduled detection; (bk) memo on demand and migrated memo paths; (bl) CWD out of scope; (bm) HR access; (bn) OM and BPM reach;
 (bo) decided by R11: drafts are cancelled, signatures are removed after a history row; (bp)
 `DraftOnSameLevelOccurrence`; (bq) decided by R12: mapped set then global, `EffectiveDate` then `Version`, no
 map screen; (br) the named head and team lead cancel; (bs) Home count; (bt) Agent reach and
-overlay; (bu) other spec and old-code differences; (bv) Team Roster instead of HRIS team.
+overlay; (bu) other spec and old-code differences; (bv) Team Roster instead of HRIS team; (bw) CWD numbers share
+the EVR- series; (bx) the migration's rule set v1 flag; (by) Signed notice without the memo; (bz) mail failure as 200 with a
+warning; (ca) "CoreTrack login"; (cb) Certification period-end filter on live trainees.
