@@ -348,6 +348,29 @@ export interface EvrCertificationDetailDto extends EvrCertificationRowDto {
   history: EvrHistoryDto[];
 }
 
+/**
+ * `EvrCertificationFilter`, the query string of GET api/evr/certifications. `teamId` is a Team Roster team; the
+ * period-end range applies to every row the server returns (live rows included).
+ */
+export interface EvrCertificationFilter {
+  departmentId?: number;
+  teamId?: number;
+  periodEndFrom?: string;
+  periodEndTo?: string;
+  hiredFrom?: string;
+  hiredTo?: string;
+  /** Completed, Ended early, In training or Finalising. */
+  endType?: EvrEndType;
+  finalLevel?: number;
+  stage?: EvrDayStage;
+  search?: string;
+}
+
+/** `RecomputeEvrCertificationRequest`: POST api/evr/certifications/{enrolmentId}/recompute; reason required, ≤ 500. */
+export interface RecomputeEvrCertificationRequest {
+  reason: string;
+}
+
 // ---- Roster (evr.roster: Admin, OM, BPM only, ruling R27) -------------------------------------------------------
 
 /** `EvrRosterFilter`, the query string of GET api/evr/roster. */
@@ -383,6 +406,48 @@ export interface EvrRosterTeamDto {
   defaultTeamLeadId?: number | null;
   defaultTeamLeadName?: string | null;
   memberCount: number;
+}
+
+/** `SaveEvrRosterTeamRequest`: POST / PUT api/evr/roster-teams. The server trims the name. */
+export interface SaveEvrRosterTeamRequest {
+  teamName: string;
+  departmentId: number | null;
+  defaultTeamLeadId: number | null;
+}
+
+/** `EvrEmployeeRosterDto`: one employee on the Team Roster's Employees tab, assigned or not. */
+export interface EvrEmployeeRosterDto {
+  /** The active assignment; absent when the employee is unassigned. The id of PUT / DELETE. */
+  employeeRosterId?: number | null;
+  employeeId: number;
+  employeeName: string;
+  position?: string | null;
+  departmentId?: number | null;
+  departmentName?: string | null;
+  /** False when HRIS has the employee inactive (a leaver) but the assignment is still active. */
+  isActiveEmployee: boolean;
+  teamId?: number | null;
+  teamName?: string | null;
+  /** The assignment's own team lead; absent when the team's default lead applies. */
+  teamLeadId?: number | null;
+  teamLeadName?: string | null;
+  /** Who reaches the employee: the own lead, else the team's default lead. */
+  effectiveTeamLeadId?: number | null;
+  effectiveTeamLeadName?: string | null;
+}
+
+/** `AssignEvrEmployeeRosterRequest`: POST api/evr/employee-rosters (Assign to Team). */
+export interface AssignEvrEmployeeRosterRequest {
+  employeeId: number;
+  teamId: number;
+  /** Null: the team's default lead is the effective lead. */
+  teamLeadId: number | null;
+}
+
+/** `UpdateEvrEmployeeRosterRequest`: PUT api/evr/employee-rosters/{id}. The employee is fixed; only team and lead change. */
+export interface UpdateEvrEmployeeRosterRequest {
+  teamId: number;
+  teamLeadId: number | null;
 }
 
 // ---- Violation Reports, the EVR detail and signing requests (Task 3b; EvrReportDtos.cs) ---------------------------

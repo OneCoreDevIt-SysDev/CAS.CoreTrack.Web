@@ -1,20 +1,21 @@
 import { HttpResponse, delay, http } from "msw";
 import { PREVIEW_HEADER } from "@shared/coretrack/lib/preview";
 import type {
-  AddEvrRemarkRequest, EnrolEvrTraineeRequest, EvrCapabilitiesDto, EvrDetectionRunDto, EvrTraineeRowDto,
-  ExcludeEvrTraineeRequest, ExtendEvrTraineeRequest, RunEvrDetectionRequest,
+  AddEvrRemarkRequest, EnrolEvrTraineeRequest, EvrCapabilitiesDto, EvrCertificationRowDto, EvrDetectionRunDto, EvrTraineeRowDto,
+  ExcludeEvrTraineeRequest, ExtendEvrTraineeRequest, RecomputeEvrCertificationRequest, RunEvrDetectionRequest,
 } from "@features/trainee-attendance/types";
 import { MOCK_ROLE, mockUser } from "./fixtures";
 import {
-  DEPARTMENTS, ROSTER, RULE_SET_V1, TEAMS, addDays, certificationOf, daysOf, detailOf, extensions, nowStamp, remarks, today, trainees,
+  ROSTER, RULE_SET_V1, addDays, certificationOf, daysOf, detailOf, extensions, nowStamp, recomputes, remarks, today, trainees,
 } from "./evrData";
 import { traineeReportsOf } from "./evrReportData";
 
 /**
  * Mirrors the Trainee Attendance controllers Task 3a calls (EvrTraineesController, EvrDetectionController, the
- * evr.view reads of EvrRuleSetsController and EvrCertificationsController, and the evr.roster lookups Add trainee and
- * Run detection use): the envelope, the 400 field keys and messages of EvrValidators.cs, the 404s and the old portal's
- * 409 texts. Shapes only: scope, counting and the contract are the server's and are checked against the API.
+ * evr.view reads of EvrRuleSetsController, and EvrCertificationsController with Task 4a's list and recompute): the
+ * envelope, the 400 field keys and messages of EvrValidators.cs, the 404s and the old portal's 409 texts. The roster
+ * endpoints (Add trainee, Run detection, the Roster and Team Roster pages) are in evrRosters.ts. Shapes only: scope,
+ * counting and the contract are the server's and are checked against the API.
  *
  * Roles: the full fixture role is an Admin (every evr.* code, reach All). VITE_MOCK_ROLE=hr or readonly, or a preview
  * as HR, holds no evr code (403, ruling R13 (bm)). A preview as Agent holds evr.view and evr.acknowledge: an empty
@@ -255,22 +256,71 @@ export const traineeAttendanceHandlers = [
     return summary ? ok(summary) : fail(404, "This trainee has no certification summary yet.");
   }),
 
-  // ---- Roster lookups (evr.roster, reach All; ruling R27). Task 4a extends these into the Roster pages. -----------
-  http.get(`${evr}/roster-teams/departments`, ({ request }) =>
-    refused(request, "evr.roster") ?? ok(DEPARTMENTS)),
-
-  http.get(`${evr}/roster-teams`, ({ request }) => refused(request, "evr.roster") ?? ok(TEAMS)),
-
-  http.get(`${evr}/roster`, async ({ request }) => {
-    const denied = refused(request, "evr.roster");
+  // ---- Certification Summary (Task 4a; EvrCertificationsController) -----------------------------------------------
+  // GET / (evr.view): frozen rows for Completed trainees, live rows for Active and Finalising ones; Excluded trainees
+  // have no row. The server's filters, applied to every row (the period-end range included), sorted by period end.
+  http.get(`${evr}/certifications`, async ({ request }) => {
+    const denied = refused(request, "evr.view");
     if (denied) return denied;
     await delay(200);
     const q = new URL(request.url).searchParams;
-    const term = (q.get("search") ?? "").trim().toLowerCase();
-    return ok(ROSTER.filter((e) =>
-      (!q.get("departmentId") || e.departmentId === Number(q.get("departmentId")))
-      && (!q.get("teamId") || e.teamId === Number(q.get("teamId")))
-      && (!term || e.name.toLowerCase().includes(term) || (e.eid ?? "").toLowerCase().includes(term)))
-      .sort((a, b) => a.sortName.localeCompare(b.sortName)));
+    const num = (name: string) => (q.get(name) ? Number(q.get(name)) : null);
+    const text = (name: string) => q.get(name) ?? "";
+    const term = text("search").trim().toLowerCase();
+    const rows = visible(request).flatMap((t) => {
+      const row = certificationRowOf(t);
+      return row ? [row] : [];
+    });
+    return ok(rows.filter((r) =>
+      (num("departmentId") === null || r.departmentId === num("departmentId"))
+      && (num("teamId") === null || r.teamId === num("teamId"))
+      && (!text("periodEndFrom") || r.periodEnd >= text("periodEndFrom"))
+      && (!text("periodEndTo") || r.periodEnd <= text("periodEndTo"))
+      && (!text("hiredFrom") || (r.dateHired ?? "") >= text("hiredFrom"))
+      && (!text("hiredTo") || (r.dateHired ?? "9999") <= text("hiredTo"))
+      && (!text("endType") || r.endType.toLowerCase() === text("endType").toLowerCase())
+      && (num("finalLevel") === null || r.finalLevel === num("finalLevel"))
+      && (!text("stage") || stageOf(r.dayNumber) === text("stage"))
+      && (!term || r.traineeName.toLowerCase().includes(term) || (r.eid ?? "").toLowerCase().includes(term)))
+      .sort((a, b) => a.periodEnd.localeCompare(b.periodEnd) || a.traineeName.localeCompare(b.traineeName)));
+  }),
+
+  // POST /{id}/recompute (evr.settings, reach All): 404 before the summary is frozen; the reason is required (≤ 500).
+  http.post(`${evr}/certifications/:id/recompute`, async ({ request, params }) => {
+    const denied = refused(request, "evr.settings");
+    if (denied) return denied;
+    const body = (await request.json()) as RecomputeEvrCertificationRequest;
+    await delay(300);
+    const trainee = find(request, Number(params.id));
+    if (!trainee || !certificationOf(trainee)) return fail(404, "This trainee has no certification summary yet.");
+    const reason = body.reason?.trim() ?? "";
+    if (!reason) return invalid({ Reason: ["A reason is required."] });
+    if (reason.length > 500) return invalid({ Reason: ["The reason is limited to 500 characters."] });
+    recomputes.set(trainee.enrolmentId, [...(recomputes.get(trainee.enrolmentId) ?? []), { at: nowStamp(), reason }]);
+    return ok(certificationOf(trainee), "Certification summary recomputed.");
   }),
 ];
+
+/** One Certification Summary row: the frozen summary once Completed, the live numbers while Active or Finalising. */
+function certificationRowOf(t: EvrTraineeRowDto): EvrCertificationRowDto | null {
+  if (t.trackerStatus === "Excluded") return null;
+  const frozen = certificationOf(t);
+  if (frozen) {
+    const { history: _history, ...row } = frozen;
+    return row;
+  }
+  const level = t.currentLevel;
+  return {
+    certificationSummaryId: 0, enrolmentId: t.enrolmentId, employeeId: t.employeeId, eid: t.eid, traineeName: t.employeeName,
+    departmentId: t.departmentId, departmentName: t.departmentName, teamId: t.teamId, teamName: t.teamName,
+    position: "Customer Service Representative", dateHired: t.dateHired, windowStart: t.windowStart, windowEnd: t.windowEnd,
+    periodEnd: t.periodEndDate ?? t.windowEnd, dayNumber: t.dayNumber, windowDays: t.windowDays,
+    endType: t.trackerStatus === "Finalising" ? "Finalising" : "In training", endReason: t.endReason, ruleSetVersion: 1,
+    finalLevel: level, sanctionName: level > 0 ? RULE_SET_V1.levels[level - 1].sanctionName : undefined,
+    scorePercent: t.scorePercent, scorePoints: t.scorePoints, absenceCount: t.absenceCount, lateCount: t.lateCount,
+    lateMinutesTotal: t.lateMinutesTotal, isFinalised: false, hasBeenEvaluated: t.hasBeenEvaluated,
+    evaluatedThrough: t.evaluatedThroughDate, recomputeCount: 0,
+    evrsIssued: Math.max(0, level - 1), evrsSigned: Math.max(0, level - 2), evrsOpen: level > 0 ? 1 : 0, evrsCancelled: 0,
+    highestLevelIssued: level > 1 ? level - 1 : undefined,
+  };
+}

@@ -147,10 +147,19 @@ function reports(t: EvrTraineeRowDto, list: EvrLevelEventDto[]): EvrTraineeRepor
   }).reverse();
 }
 
+/** Recomputes made in this session (Task 4a's Certification Summary), per enrolment, oldest first. */
+export const recomputes = new Map<number, { at: string; reason: string }[]>();
+
 function certification(t: EvrTraineeRowDto): EvrCertificationDetailDto | undefined {
   if (t.trackerStatus !== "Completed") return undefined;
   const periodEnd = t.periodEndDate ?? t.windowEnd;
+  const extra = recomputes.get(t.enrolmentId) ?? [];
+  const seeded = t.enrolmentId === 13
+    ? [{ at: `${addDays(periodEnd, 5)}T14:30:00`, reason: "HR corrected two clock-ins." }] : [];
+  const last = [...seeded, ...extra].at(-1);
+  const counts = { FinalLevel: t.currentLevel, ScorePercent: t.scorePercent, AbsenceCount: t.absenceCount, LateCount: t.lateCount, LateMinutesTotal: t.lateMinutesTotal };
   return {
+    lastRecomputedAt: last?.at, lastRecomputeReason: last?.reason,
     certificationSummaryId: t.enrolmentId, enrolmentId: t.enrolmentId, employeeId: t.employeeId, eid: t.eid, traineeName: t.employeeName,
     departmentId: t.departmentId, departmentName: t.departmentName, teamId: t.teamId, teamName: t.teamName, position: "Customer Service Representative",
     dateHired: t.dateHired, windowStart: t.windowStart, windowEnd: t.windowEnd, periodEnd, dayNumber: t.dayNumber, windowDays: t.windowDays,
@@ -158,7 +167,7 @@ function certification(t: EvrTraineeRowDto): EvrCertificationDetailDto | undefin
     sanctionName: t.currentLevel > 0 ? RULE_LEVELS[t.currentLevel - 1].sanctionName : undefined,
     scorePercent: t.scorePercent, scorePoints: t.scorePoints, absenceCount: t.absenceCount, lateCount: t.lateCount, lateMinutesTotal: t.lateMinutesTotal,
     isFinalised: true, hasBeenEvaluated: true, evaluatedThrough: periodEnd, finalisedAt: `${addDays(periodEnd, 3)}T06:00:00`,
-    recomputeCount: t.enrolmentId === 13 ? 1 : 0, evrsIssued: t.currentLevel, evrsSigned: Math.max(0, t.currentLevel - 1), evrsOpen: t.currentLevel > 0 ? 1 : 0, evrsCancelled: 0,
+    recomputeCount: seeded.length + extra.length, evrsIssued: t.currentLevel, evrsSigned: Math.max(0, t.currentLevel - 1), evrsOpen: t.currentLevel > 0 ? 1 : 0, evrsCancelled: 0,
     highestLevelIssued: t.currentLevel || undefined,
     history: [
       ...(t.endReason ? [{ action: "PeriodEndedEarly", detail: JSON.stringify({ PeriodEndDate: periodEnd, reason: t.endReason }), performedAt: `${addDays(periodEnd, 1)}T06:00:00` }] : []),
@@ -167,6 +176,9 @@ function certification(t: EvrTraineeRowDto): EvrCertificationDetailDto | undefin
         action: "SummaryRecomputed", performedBy: 1001, performedAt: `${addDays(periodEnd, 5)}T14:30:00`,
         detail: JSON.stringify({ reason: "HR corrected two clock-ins.", before: { FinalLevel: 2, ScorePercent: 90, AbsenceCount: 2, LateCount: 6, LateMinutesTotal: 81 }, after: { FinalLevel: 2, ScorePercent: 90, AbsenceCount: 2, LateCount: 5, LateMinutesTotal: 70 } }),
       }] : []),
+      ...extra.map((r) => ({
+        action: "SummaryRecomputed", performedBy: 1001, performedAt: r.at, detail: JSON.stringify({ reason: r.reason, before: counts, after: counts }),
+      })),
     ],
   };
 }
@@ -231,5 +243,14 @@ export const ROSTER: EvrRosterRowDto[] = [
     employeeId: id as number, eid: `OPS-${id as number}`, name: name as string, sortName: (name as string).split(" ").reverse().join(", "),
     position: "Customer Service Representative", departmentId: dept as number, departmentName: deptName(dept as number),
     teamId: team as number | undefined, teamName: teamName(team as number | undefined), dateHired: addDays(today, -(5 + i * 3)),
+  })),
+  // Long-serving staff (Task 4a's Roster page: regular already). Add trainee answers 409: their window has ended.
+  ...[
+    [5201, "Nina Velasco", 11, 101, "Senior Customer Service Representative", -720], [5202, "Oscar Pineda", 12, 201, "Quality Analyst", -540],
+    [5203, "Pia Robles", 13, 301, "Senior Customer Service Representative", -410],
+  ].map(([id, name, dept, team, position, hired]) => ({
+    employeeId: id as number, eid: `OPS-${id as number}`, name: name as string, sortName: (name as string).split(" ").reverse().join(", "),
+    position: position as string, departmentId: dept as number, departmentName: deptName(dept as number),
+    teamId: team as number, teamName: teamName(team as number), dateHired: addDays(today, hired as number),
   })),
 ];

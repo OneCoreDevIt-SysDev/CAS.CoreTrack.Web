@@ -65,13 +65,16 @@ function distinct(pairs: { id: number | null | undefined; name: string | null | 
   return [...byId].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** A row that names its HRIS department and Team Roster team (Tracker, Certification Summary). */
+export type OrgRow = Pick<EvrTraineeRowDto, "departmentId" | "departmentName" | "teamId" | "teamName">;
+
 /** The departments of the loaded rows, plus the chosen one. */
-export function departmentOptions(rows: readonly EvrTraineeRowDto[], chosen: DropDownDto | null): DropDownDto[] {
+export function departmentOptions(rows: readonly OrgRow[], chosen: DropDownDto | null): DropDownDto[] {
   return distinct(rows.map((r) => ({ id: r.departmentId, name: r.departmentName })), chosen);
 }
 
 /** The Team Roster teams of the loaded rows (of the chosen department, when one is), plus the chosen team. */
-export function teamOptions(rows: readonly EvrTraineeRowDto[], department: DropDownDto | null, chosen: DropDownDto | null): DropDownDto[] {
+export function teamOptions(rows: readonly OrgRow[], department: DropDownDto | null, chosen: DropDownDto | null): DropDownDto[] {
   const inDepartment = department ? rows.filter((r) => r.departmentId === department.id) : rows;
   return distinct(inDepartment.map((r) => ({ id: r.teamId, name: r.teamName })), chosen);
 }

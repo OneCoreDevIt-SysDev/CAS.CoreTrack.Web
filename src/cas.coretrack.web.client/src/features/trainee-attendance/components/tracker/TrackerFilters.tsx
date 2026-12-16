@@ -10,7 +10,7 @@ import { STAGE_OPTIONS, STATUS_OPTIONS, type TrackerFilters as Filters } from "@
 import type { EvrDayStage, EvrTrackerStatus } from "@features/trainee-attendance/types";
 
 /** Radix Select cannot hold "", so "no filter" is this sentinel (as ScorecardFilters). */
-const ALL = "__all";
+export const ALL = "__all";
 
 interface TrackerFiltersProps {
   filters: Filters;
@@ -21,7 +21,7 @@ interface TrackerFiltersProps {
   isRefreshing: boolean;
 }
 
-function OptionSelect({ label, value, options, onChange, allLabel, className }: {
+export function OptionSelect({ label, value, options, onChange, allLabel, className }: {
   label: string; value: number | null; options: readonly DropDownDto[]; onChange: (option: DropDownDto | null) => void;
   allLabel: string; className: string;
 }) {

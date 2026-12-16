@@ -47,6 +47,9 @@ import AttendanceTrackerPage from "@features/trainee-attendance/pages/Attendance
 import TraineeDetailPage from "@features/trainee-attendance/pages/TraineeDetailPage";
 import ViolationReportsPage from "@features/trainee-attendance/pages/ViolationReportsPage";
 import EvrReportDetailPage from "@features/trainee-attendance/pages/EvrReportDetailPage";
+import CertificationSummaryPage from "@features/trainee-attendance/pages/CertificationSummaryPage";
+import RosterPage from "@features/trainee-attendance/pages/RosterPage";
+import TeamRosterPage from "@features/trainee-attendance/pages/TeamRosterPage";
 import { HrModeShell } from "@shared/coretrack/components/HrModeShell";
 
 export const router = createBrowserRouter(
@@ -215,7 +218,8 @@ export const router = createBrowserRouter(
                 // GET / and GET /{id}); the writes inside check evr.enrol, evr.detect and evr.note. The server also scopes
                 // every row (ScopePolicies.Evr: 404 out of scope; an Agent gets an empty Tracker). Violation Reports and
                 // the EVR detail read with evr.view too (EvrReportsController GET / and GET /{id}); their actions check
-                // evr.approve, evr.edit and evr.note.
+                // evr.approve, evr.edit and evr.note. The Certification Summary reads with evr.view
+                // (EvrCertificationsController GET /); its Recompute checks evr.settings.
                 {
                   element: <PermissionGuard permission="evr.view" />,
                   children: [
@@ -225,6 +229,17 @@ export const router = createBrowserRouter(
                     { path: ROUTES.traineeAttendanceTrainee, element: <TraineeDetailPage /> },
                     { path: ROUTES.traineeAttendanceViolationReports, element: <ViolationReportsPage /> },
                     { path: ROUTES.traineeAttendanceReport, element: <EvrReportDetailPage /> },
+                    { path: ROUTES.traineeAttendanceCertification, element: <CertificationSummaryPage /> },
+                  ],
+                },
+                // Roster and Team Roster: every EvrRosterController / EvrRosterTeamsController /
+                // EvrEmployeeRostersController route, reads included, is evr.roster (Admin, OM, BPM; ruling R27), and
+                // the server also requires reach All (403 otherwise).
+                {
+                  element: <PermissionGuard permission="evr.roster" />,
+                  children: [
+                    { path: ROUTES.traineeAttendanceRoster, element: <RosterPage /> },
+                    { path: ROUTES.traineeAttendanceTeamRoster, element: <TeamRosterPage /> },
                   ],
                 },
                 // Dev-only component showcase. `import.meta.env.DEV` is the literal `false` in a

@@ -63,6 +63,10 @@ export const ROUTES = {
   /** Fixed by the Signed notice e-mail (EvrSigningEmail.ReportsPath). The EVR detail sits under it. */
   traineeAttendanceViolationReports: "/trainee-attendance/violation-reports",
   traineeAttendanceReport: "/trainee-attendance/violation-reports/:reportId",
+  /** Certification Summary (evr.view), Roster and Team Roster (evr.roster); the menu rows already exist. */
+  traineeAttendanceCertification: "/trainee-attendance/certification-summary",
+  traineeAttendanceRoster: "/trainee-attendance/roster",
+  traineeAttendanceTeamRoster: "/trainee-attendance/team-roster",
   unauthorized: "/unauthorized",
 } as const;
 
@@ -100,4 +104,7 @@ export const ROUTE_TITLES: Record<string, string> = {
   // The Trainee Detail's crumb: /trainee-attendance/trainee redirects to the Tracker.
   "/trainee-attendance/trainee": "Attendance Tracker",
   "/trainee-attendance/violation-reports": "Violation Reports",
+  "/trainee-attendance/certification-summary": "Certification Summary",
+  "/trainee-attendance/roster": "Roster",
+  "/trainee-attendance/team-roster": "Team Roster",
 };

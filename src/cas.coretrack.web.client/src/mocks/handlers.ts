@@ -20,6 +20,7 @@ import { fileManagerHandlers } from "./fileManager";
 import { sfr3Handlers } from "./sfr3";
 import { traineeAttendanceHandlers } from "./traineeAttendance";
 import { evrReportHandlers } from "./evrReports";
+import { evrRosterHandlers } from "./evrRosters";
 
 function ok<T>(data: T, message = ""): ApiResponse<T> {
   return { isSuccess: true, message, data };
@@ -92,4 +93,5 @@ export const handlers = [
   ...sfr3Handlers,
   ...traineeAttendanceHandlers,
   ...evrReportHandlers,
+  ...evrRosterHandlers,
 ];

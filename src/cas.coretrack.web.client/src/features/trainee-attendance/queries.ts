@@ -19,9 +19,14 @@ import type {
   EvrReportNoteDto,
   EvrReportRowDto,
   EvrSigningPreviewDto,
+  AssignEvrEmployeeRosterRequest,
   EvrCapabilitiesDto,
   EvrCertificationDetailDto,
+  EvrCertificationFilter,
+  EvrCertificationRowDto,
   EvrDetectionRunDto,
+  EvrEmployeeRosterDto,
+  EvrRosterFilter,
   EvrEnrolmentResultDto,
   EvrRosterRowDto,
   EvrRosterTeamDto,
@@ -34,7 +39,10 @@ import type {
   ExcludeEvrTraineeRequest,
   ExtendEvrTraineeRequest,
   OverrideEvrRequest,
+  RecomputeEvrCertificationRequest,
   RunEvrDetectionRequest,
+  SaveEvrRosterTeamRequest,
+  UpdateEvrEmployeeRosterRequest,
 } from "@features/trainee-attendance/types";
 
 /**
@@ -186,6 +194,64 @@ export const useCreateManualEvr = () =>
 
 export const useAddEvrNote = () =>
   useEvrMutation<{ id: number; body: AddEvrNoteRequest }, EvrReportNoteDto>(({ id, body }) => evrApi.addNote(id, body));
+
+// ---- Certification Summary, Roster and Team Roster (Task 4a) ------------------------------------------------------
+
+/** The Certification Summary for the server-side filters; keeps the previous rows on screen while a filter reloads. */
+export function useEvrCertifications(filter: EvrCertificationFilter): UseQueryResult<EvrCertificationRowDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "certifications", filter],
+    queryFn: () => evrApi.getCertifications(filter),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** The Roster page (evr.roster only, ruling R27): department and team go to the server. */
+export function useEvrRosterList(filter: EvrRosterFilter, enabled: boolean): UseQueryResult<EvrRosterRowDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "roster", "list", filter],
+    queryFn: () => evrApi.getRoster(filter),
+    enabled,
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** The Team Roster's Employees tab: every operations employee and their assignment (evr.roster only). */
+export function useEvrEmployeeRosters(enabled: boolean): UseQueryResult<EvrEmployeeRosterDto[], ApiError> {
+  return useQuery({ queryKey: [...keys.all, "roster", "assignments"], queryFn: () => evrApi.employeeRosters.getAll(), enabled });
+}
+
+/** Team Lead and Default Team Lead choices (active HRIS employees; evr.roster only). */
+export function useEvrTeamLeadCandidates(enabled: boolean): UseQueryResult<DropDownDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "roster", "lead-candidates"],
+    queryFn: () => evrApi.getTeamLeadCandidates(),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export const useRecomputeEvrCertification = () =>
+  useEvrMutation<{ id: number; body: RecomputeEvrCertificationRequest }, EvrCertificationDetailDto>(
+    ({ id, body }) => evrApi.recomputeCertification(id, body),
+  );
+
+/** Add (no id) or edit a Team Roster team. Every roster write refreshes every EVR read (team names show everywhere). */
+export const useSaveEvrRosterTeam = () =>
+  useEvrMutation<{ id: number | null; body: SaveEvrRosterTeamRequest }, EvrRosterTeamDto>(({ id, body }) =>
+    (id === null ? evrApi.rosterTeams.create(body) : evrApi.rosterTeams.update(id, body)));
+
+export const useDeleteEvrRosterTeam = () => useEvrMutation<number, void>((id) => evrApi.rosterTeams.remove(id));
+
+export const useAssignEvrEmployee = () =>
+  useEvrMutation<AssignEvrEmployeeRosterRequest, EvrEmployeeRosterDto>((body) => evrApi.employeeRosters.create(body));
+
+export const useUpdateEvrAssignment = () =>
+  useEvrMutation<{ id: number; body: UpdateEvrEmployeeRosterRequest }, EvrEmployeeRosterDto>(
+    ({ id, body }) => evrApi.employeeRosters.update(id, body),
+  );
+
+export const useRemoveEvrAssignment = () => useEvrMutation<number, void>((id) => evrApi.employeeRosters.remove(id));
 
 /** Override (or clear the override of) a Draft Ready EVR; resolves to the server's message. */
 export const useOverrideEvr = () =>

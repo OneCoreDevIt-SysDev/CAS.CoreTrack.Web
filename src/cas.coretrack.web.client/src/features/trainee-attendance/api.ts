@@ -22,9 +22,13 @@ import type {
   EvrSigningPreviewRequest,
   SendEvrForSigningRequest,
   SendManyEvrForSigningRequest,
+  AssignEvrEmployeeRosterRequest,
   EvrCapabilitiesDto,
   EvrCertificationDetailDto,
+  EvrCertificationFilter,
+  EvrCertificationRowDto,
   EvrDetectionRunDto,
+  EvrEmployeeRosterDto,
   EvrEnrolmentResultDto,
   EvrRosterFilter,
   EvrRosterRowDto,
@@ -37,7 +41,10 @@ import type {
   EvrTrackerFilter,
   ExcludeEvrTraineeRequest,
   ExtendEvrTraineeRequest,
+  RecomputeEvrCertificationRequest,
   RunEvrDetectionRequest,
+  SaveEvrRosterTeamRequest,
+  UpdateEvrEmployeeRosterRequest,
 } from "@features/trainee-attendance/types";
 
 const evr = "/api/evr";
@@ -60,6 +67,22 @@ const BULK_TIMEOUT_MS = 120_000;
  * leaves the Tracker through `exclude`).
  */
 const crud = createCrudApi<EvrTraineeDetailDto, never, never>("evr/trainees");
+
+/**
+ * `EvrRosterTeamsController` (`api/evr/roster-teams`, evr.roster, Task 4a): a plain resource. `getAll` is the Teams
+ * tab, `create` / `update` the team form, `remove` Delete Team (soft: the team is no longer available; 409 while it has
+ * members). `getDropDown` and `getTable` are not endpoints.
+ */
+const rosterTeams = createCrudApi<EvrRosterTeamDto, SaveEvrRosterTeamRequest, SaveEvrRosterTeamRequest>("evr/roster-teams");
+
+/**
+ * `EvrEmployeeRostersController` (`api/evr/employee-rosters`, evr.roster, Task 4a): `getAll` is the Employees tab (every
+ * operations employee, unassigned ones included; the page filters it), `create` Assign to Team, `update` Edit
+ * Assignment (team and lead only), `remove` Remove from Team (soft). `getDropDown` and `getTable` are not endpoints.
+ */
+const employeeRosters = createCrudApi<EvrEmployeeRosterDto, AssignEvrEmployeeRosterRequest, UpdateEvrEmployeeRosterRequest>(
+  "evr/employee-rosters",
+);
 
 /**
  * Every Trainee Attendance endpoint the client calls. Typed functions next to the factory, one per route whose shape
@@ -115,6 +138,20 @@ export const evrApi = {
   getCertification: (enrolmentId: number) =>
     request<EvrCertificationDetailDto>({ url: `${evr}/certifications/${enrolmentId}`, method: "GET" }),
 
+  /**
+   * GET /certifications (evr.view, Task 4a): one row per trainee in scope, frozen once finalised (`isFinalised`), live
+   * before. End type, level and score come from the server. The Excel export is deferred (ruling R24).
+   */
+  getCertifications: (params: EvrCertificationFilter) =>
+    request<EvrCertificationRowDto[]>({ url: `${evr}/certifications`, method: "GET", params }),
+
+  /**
+   * POST /certifications/{enrolmentId}/recompute (evr.settings, reach All): re-evaluates a frozen summary with the
+   * enrolment's own rule set; the reason is required (≤ 500). 404 "This trainee has no certification summary yet.".
+   */
+  recomputeCertification: (enrolmentId: number, body: RecomputeEvrCertificationRequest) =>
+    request<EvrCertificationDetailDto>({ url: `${evr}/certifications/${enrolmentId}/recompute`, method: "POST", data: body }),
+
   // ---- Roster lookups (evr.roster: Admin, OM, BPM; ruling R27). Never called for DL/STL/TL. -----------------------
 
   /** GET /roster-teams/departments: active HRIS departments. */
@@ -125,6 +162,17 @@ export const evrApi = {
 
   /** GET /roster: active operations employees (the employees who may be enrolled), by department, team or search. */
   getRoster: (params: EvrRosterFilter) => request<EvrRosterRowDto[]>({ url: `${evr}/roster`, method: "GET", params }),
+
+  // ---- Team Roster (evr.roster plus reach All: Admin, OM, BPM; rulings R27-R29, Task 4a) --------------------------
+  // The writes answer 409 for a taken team name, a team that still has members, a deleted team, or an employee, lead
+  // or department that is no longer active; the dialogs show that text.
+
+  rosterTeams,
+  employeeRosters,
+
+  /** GET /employee-rosters/team-lead-candidates: active HRIS employees, for Team Lead and Default Team Lead. */
+  getTeamLeadCandidates: () =>
+    request<DropDownDto[]>({ url: `${evr}/employee-rosters/team-lead-candidates`, method: "GET" }),
 
   // ---- Violation Reports and the EVR detail (EvrReportsController, Task 3b) ---------------------------------------
   // The lifecycle moves answer a message-only envelope; `requestMessage` hands that message back, because a 200 can

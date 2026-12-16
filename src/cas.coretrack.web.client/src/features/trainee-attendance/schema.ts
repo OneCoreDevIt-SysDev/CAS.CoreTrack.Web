@@ -191,3 +191,45 @@ export const sendForSigningSchema = yup.object({
 });
 
 export type SendForSigningValues = yup.InferType<typeof sendForSigningSchema>;
+
+// ---- Team Roster (Task 4a; EvrRosterValidators.cs, EvrRosterRules) -------------------------------------------------
+// The 400s come back keyed `TeamName`, `TeamId`, `TeamLeadId`, `EmployeeId`, so `applyServerErrors` lands them on these
+// fields. Every 409 (taken name, deleted team, inactive employee, lead or department) is the server's alone.
+
+export const ROSTER_LIMITS = {
+  /** `EvrRosterRules.MaxTeamNameLength` (app.RosterTeams.TeamName NVARCHAR(100)), after trimming. */
+  teamName: 100,
+} as const;
+
+export const ROSTER_MESSAGES = {
+  teamNameRequired: "Team name is required.",
+  teamNameTooLong: "Team name must be 100 characters or fewer.",
+  teamRequired: "Team is required.",
+  ownTeamLead: "An employee cannot be their own team lead.",
+} as const;
+
+/** `SaveEvrRosterTeamRequestValidator`; department and default lead are optional (0 = none). */
+export const rosterTeamSchema = yup.object({
+  teamName: yup.string().trim().required(ROSTER_MESSAGES.teamNameRequired).max(ROSTER_LIMITS.teamName, ROSTER_MESSAGES.teamNameTooLong),
+  departmentId: yup.number().defined(),
+  defaultTeamLeadId: yup.number().defined(),
+});
+
+export type RosterTeamValues = yup.InferType<typeof rosterTeamSchema>;
+
+/**
+ * `AssignEvrEmployeeRosterRequestValidator` / `UpdateEvrEmployeeRosterRequestValidator`: a team is required and nobody
+ * is their own team lead (0 = no own lead: the team's default applies). The employee is fixed by the row.
+ */
+export const assignmentSchema = yup.object({
+  employeeId: yup.number().defined(),
+  teamId: yup.number().defined().min(1, ROSTER_MESSAGES.teamRequired),
+  teamLeadId: yup
+    .number()
+    .defined()
+    .test("not-self", ROSTER_MESSAGES.ownTeamLead, function notSelf(value) {
+      return !value || value !== (this.parent as { employeeId: number }).employeeId;
+    }),
+});
+
+export type AssignmentValues = yup.InferType<typeof assignmentSchema>;
