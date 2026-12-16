@@ -408,6 +408,12 @@ public sealed class EvrDetectionServiceTests : IDisposable
 		Assert.Equal(EvrDetectionRunStatus.Completed, run.Status);
 		Assert.Equal("Completed", _db.Text($"SELECT Status FROM evr.DetectionRuns WHERE DetectionRunId = {run.DetectionRunId}"));
 		Assert.Null(_db.Text("SELECT AlertSentAt FROM evr.LevelEvents WHERE Level = 4"));
+		// R41 (SEC L4): the failure is logged with the exception type only - no exception object, no message text
+		// (an SMTP error can echo recipient addresses).
+		var logged = Assert.Single(_db.Db.Logs.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("Level 4 alert", StringComparison.Ordinal));
+		Assert.Null(logged.Exception);
+		Assert.Contains(nameof(InvalidOperationException), logged.Message, StringComparison.Ordinal);
+		Assert.DoesNotContain("SMTP down", logged.Message, StringComparison.Ordinal);
 	}
 
 	[Theory]
@@ -494,6 +500,11 @@ public sealed class EvrDetectionServiceTests : IDisposable
 
 		Assert.Equal(EvrDetectionRunStatus.CompletedWithErrors, run.Status);
 		Assert.Contains(run.Errors, e => e.StartsWith($"Enrolment {first}: ", StringComparison.Ordinal));
+		// R41 (SEC L5): the stored text is generic; the exception's own message goes to the log only.
+		Assert.Equal(EvrDetectionService.TraineeFailedMessage(first), run.Errors.Single(e => e.StartsWith($"Enrolment {first}: ", StringComparison.Ordinal)));
+		Assert.DoesNotContain(run.Errors, e => e.Contains("refused by the test", StringComparison.Ordinal));
+		Assert.DoesNotContain("refused by the test", _db.Text($"SELECT ErrorsJson FROM evr.DetectionRuns WHERE DetectionRunId = {run.DetectionRunId}"), StringComparison.Ordinal);
+		Assert.Contains(_db.Db.Logs.Entries, e => e.Level == LogLevel.Error && e.Exception is not null && e.Message.Contains($"enrolment {first}", StringComparison.Ordinal));
 		Assert.Equal(2, run.TraineesProcessed);
 		// Nothing of the refused trainee was saved: no occurrence, event, EVR or counter change.
 		Assert.Equal(0, _db.Count("Occurrences", $"EnrolmentId = {first}"));

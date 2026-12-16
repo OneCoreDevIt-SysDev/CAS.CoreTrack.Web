@@ -74,8 +74,10 @@ internal sealed class EvrLevel4AlertSender(
 				}
 				catch (Exception e) when (e is not OperationCanceledException)
 				{
-					// Left unalerted: the next detection run retries.
-					logger.LogError(e, "Level 4 alert failed for level event {LevelEventId}", alert.LevelEventId);
+					// Left unalerted: the next detection run retries. R41 (SEC L4): the exception type and SMTP status
+					// only, as the signing mailer (EvrSigningMailer) - an SMTP error's text can echo the recipients.
+					logger.LogError("Level 4 alert failed for level event {LevelEventId} ({ExceptionType}, SMTP status {SmtpStatusCode}).",
+						alert.LevelEventId, e.GetType().Name, (e as EmailDeliveryException)?.SmtpStatusCode);
 					uow.DiscardChanges();
 				}
 			}
@@ -83,7 +85,8 @@ internal sealed class EvrLevel4AlertSender(
 		}
 		catch (Exception e) when (e is not OperationCanceledException)
 		{
-			logger.LogError(e, "Level 4 alerts failed");
+			logger.LogError("Level 4 alerts failed ({ExceptionType}, SMTP status {SmtpStatusCode}).",
+				e.GetType().Name, (e as EmailDeliveryException)?.SmtpStatusCode);
 			return 0;
 		}
 	}

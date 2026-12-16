@@ -31,6 +31,16 @@ public sealed class EvrDetectionService(
 	public const string AlreadyRunningMessage = "A detection run is already in progress. Try again in a few minutes.";
 	public const string NoRuleSetMessage = "No rule set exists. Create a rule set before running detection.";
 
+	/// <summary>R41 (SEC L5): the ErrorsJson text of a trainee that failed; the exception itself goes to the log only.</summary>
+	public static string TraineeFailedMessage(int enrolmentId) => $"Enrolment {enrolmentId}: could not be processed; see the server log.";
+
+	/// <summary>R41: the ErrorsJson text of a trainee whose EVR changed during the run (the unit of work's concurrency 409).</summary>
+	public static string TraineeChangedMessage(int enrolmentId) =>
+		$"Enrolment {enrolmentId}: an EVR of this trainee changed during the run; the next run checks it again.";
+
+	/// <summary>R41: the ErrorsJson text of a run that failed outright.</summary>
+	public const string RunFailedMessage = "Run failed; see the server log.";
+
 	// Old EvrDetectionService.cs: a run still Running after this long is a crashed one.
 	private static readonly TimeSpan StaleLockAge = TimeSpan.FromHours(2);
 
@@ -130,8 +140,9 @@ public sealed class EvrDetectionService(
 				{
 					// Nothing of this trainee was saved (one save per trainee); an EVR changed during the run (the
 					// unit of work's concurrency 409) is re-checked by the next run.
+					// R41 (SEC L5): the detail goes to the log; ErrorsJson (shown on the client) gets generic per-type text.
 					logger.LogError(e, "EVR detection failed for enrolment {EnrolmentId} in run {RunId}", enrolmentId, runId);
-					errors.Add($"Enrolment {enrolmentId}: {e.Message}");
+					errors.Add(e is ConflictException ? TraineeChangedMessage(enrolmentId) : TraineeFailedMessage(enrolmentId));
 				}
 				finally
 				{
@@ -142,7 +153,7 @@ public sealed class EvrDetectionService(
 		catch (Exception e)
 		{
 			logger.LogError(e, "EVR detection run {RunId} failed", runId);
-			errors.Add($"Run failed: {e.Message}");
+			errors.Add(RunFailedMessage);
 			failed = true;
 			uow.DiscardChanges();
 		}
