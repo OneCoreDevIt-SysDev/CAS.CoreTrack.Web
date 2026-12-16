@@ -90,3 +90,75 @@ export const runDetectionSchema = yup.object({
 });
 
 export type RunDetectionValues = yup.InferType<typeof runDetectionSchema>;
+
+// ---- Violation Reports (Task 3b; EvrReportValidators.cs, EvrReportMessages, EvrSigningRules, EvrCcEmails) ---------
+
+export const EVR_REPORT_LIMITS = {
+  /** `EvrSigningRules.MaxReasonLength`: revert, cancel, void, mark reviewed. */
+  reason: 500,
+  /** `EvrReportMessages.MaxNoteLength`. */
+  note: 2000,
+  /** `EvrReportMessages.MaxJustificationLength`. */
+  justification: 1000,
+  /** `EvrReportMessages.MaxSanctionLength`. */
+  sanction: 200,
+  /** `EvrCcEmails.Max`. */
+  cc: 10,
+} as const;
+
+export const EVR_REPORT_MESSAGES = {
+  noteEmpty: "The note is empty.",
+  noteTooLong: `Notes are limited to ${EVR_REPORT_LIMITS.note} characters.`,
+  manualLevel: "Choose a level from 1 to 4.",
+  justificationRequired: "A justification is required for a manual EVR.",
+  justificationTooLong: `The justification is limited to ${EVR_REPORT_LIMITS.justification} characters.`,
+  sanctionTooLong: `The sanction is limited to ${EVR_REPORT_LIMITS.sanction} characters.`,
+  ccInvalid: (email: string) => `'${email}' is not a valid email address.`,
+  ccTooMany: `Add at most ${EVR_REPORT_LIMITS.cc} Cc addresses.`,
+} as const;
+
+/** `AddEvrNoteRequestValidator`. */
+export const evrNoteSchema = yup.object({
+  note: yup.string().trim().required(EVR_REPORT_MESSAGES.noteEmpty).max(EVR_REPORT_LIMITS.note, EVR_REPORT_MESSAGES.noteTooLong),
+});
+
+export type EvrNoteValues = yup.InferType<typeof evrNoteSchema>;
+
+/** `CreateManualEvrRequestValidator` (the enrolment comes from the Trainee Detail, not the form). */
+export const manualEvrSchema = yup.object({
+  level: yup.number().defined().min(1, EVR_REPORT_MESSAGES.manualLevel).max(4, EVR_REPORT_MESSAGES.manualLevel),
+  sanctionOverride: yup.string().defined().trim().max(EVR_REPORT_LIMITS.sanction, EVR_REPORT_MESSAGES.sanctionTooLong),
+  justification: yup
+    .string()
+    .trim()
+    .required(EVR_REPORT_MESSAGES.justificationRequired)
+    .max(EVR_REPORT_LIMITS.justification, EVR_REPORT_MESSAGES.justificationTooLong),
+});
+
+export type ManualEvrValues = yup.InferType<typeof manualEvrSchema>;
+
+export const manualEvrDefaults: ManualEvrValues = { level: 0, sanctionOverride: "", justification: "" };
+
+/** "a@x.com, b@y.org; c@z.net" → the addresses, as the old portal split them (the server checks them again). */
+export const splitEmails = (text: string): string[] =>
+  text.split(/[,;\s]+/).map((part) => part.trim()).filter(Boolean);
+
+/** The server's `EvrCcEmails.Parse` pattern. */
+const EMAIL = /^[^@\s;,]+@[^@\s;,]+\.[^@\s;,]+$/;
+
+/** `SendEvrForSigningRequestValidator` (the Cc list); `ccEmails` is the typed text, split on send. */
+export const sendForSigningSchema = yup.object({
+  headEmployeeId: yup.number().defined(),
+  ccEmails: yup
+    .string()
+    .defined()
+    .test("cc", function cc(value) {
+      const emails = splitEmails(value ?? "");
+      const bad = emails.find((email) => !EMAIL.test(email));
+      if (bad) return this.createError({ message: EVR_REPORT_MESSAGES.ccInvalid(bad) });
+      const distinct = new Set(emails.map((email) => email.toLowerCase()));
+      return distinct.size <= EVR_REPORT_LIMITS.cc || this.createError({ message: EVR_REPORT_MESSAGES.ccTooMany });
+    }),
+});
+
+export type SendForSigningValues = yup.InferType<typeof sendForSigningSchema>;

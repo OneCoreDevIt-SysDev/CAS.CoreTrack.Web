@@ -60,6 +60,9 @@ export const ROUTES = {
   traineeAttendanceTracker: "/trainee-attendance/tracker",
   traineeAttendanceTraineeRoot: "/trainee-attendance/trainee",
   traineeAttendanceTrainee: "/trainee-attendance/trainee/:enrolmentId",
+  /** Fixed by the Signed notice e-mail (EvrSigningEmail.ReportsPath). The EVR detail sits under it. */
+  traineeAttendanceViolationReports: "/trainee-attendance/violation-reports",
+  traineeAttendanceReport: "/trainee-attendance/violation-reports/:reportId",
   unauthorized: "/unauthorized",
 } as const;
 
@@ -96,4 +99,5 @@ export const ROUTE_TITLES: Record<string, string> = {
   "/trainee-attendance/tracker": "Attendance Tracker",
   // The Trainee Detail's crumb: /trainee-attendance/trainee redirects to the Tracker.
   "/trainee-attendance/trainee": "Attendance Tracker",
+  "/trainee-attendance/violation-reports": "Violation Reports",
 };

@@ -101,6 +101,16 @@ export async function requestVoid(config: AxiosRequestConfig): Promise<void> {
   await httpClient.request<ApiResponse>(config);
 }
 
+/**
+ * For a payload-less endpoint whose success message must reach the user: a 200 that carries a follow-up warning in
+ * the envelope's message (e.g. "The e-mail could not be sent; use Resend to try again."). Resolves to that message
+ * ("" when the server sent none); failures are the same `ApiError` as `request`.
+ */
+export async function requestMessage(config: AxiosRequestConfig): Promise<string> {
+  const response = await httpClient.request<ApiResponse>(config);
+  return response.data.message ?? "";
+}
+
 /** A file the server returned as bytes (no envelope), with the name it suggested. */
 export interface FileDownload {
   blob: Blob;

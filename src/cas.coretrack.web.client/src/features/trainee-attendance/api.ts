@@ -1,9 +1,26 @@
 import { createCrudApi } from "@shared/api/crudFactory";
-import { request, requestVoid } from "@shared/api/httpClient";
+import { request, requestBlob, requestMessage, requestVoid } from "@shared/api/httpClient";
 import type { DropDownDto } from "@shared/types/api.types";
 import type {
+  AddEvrNoteRequest,
   AddEvrRemarkRequest,
+  ApproveEvrRequest,
+  ApproveManyEvrRequest,
+  CreateManualEvrRequest,
   EnrolEvrTraineeRequest,
+  EvrBulkResultDto,
+  EvrHeadCandidateDto,
+  EvrManualResultDto,
+  EvrMemoStateDto,
+  EvrReasonRequest,
+  EvrReportDetailDto,
+  EvrReportFilter,
+  EvrReportNoteDto,
+  EvrReportRowDto,
+  EvrSigningPreviewDto,
+  EvrSigningPreviewRequest,
+  SendEvrForSigningRequest,
+  SendManyEvrForSigningRequest,
   EvrCapabilitiesDto,
   EvrCertificationDetailDto,
   EvrDetectionRunDto,
@@ -24,12 +41,16 @@ import type {
 
 const evr = "/api/evr";
 const trainees = `${evr}/trainees`;
+const reports = `${evr}/reports`;
 
 /**
  * A run re-scores every trainee in the range in one request; the shared client's 30 s default would give up while the
  * server is still working (the run then finishes unseen). The dialog still handles a no-response as "still running".
  */
 const DETECTION_TIMEOUT_MS = 300_000;
+
+/** A bulk approve renders a memo per EVR and a bulk send mails each head; both run one item at a time on the server. */
+const BULK_TIMEOUT_MS = 120_000;
 
 /**
  * `EvrTraineesController` (`api/evr/trainees`). The factory covers `getById` (GET /{id}, the Trainee Detail, ruling
@@ -103,4 +124,78 @@ export const evrApi = {
 
   /** GET /roster: active operations employees (the employees who may be enrolled), by department, team or search. */
   getRoster: (params: EvrRosterFilter) => request<EvrRosterRowDto[]>({ url: `${evr}/roster`, method: "GET", params }),
+
+  // ---- Violation Reports and the EVR detail (EvrReportsController, Task 3b) ---------------------------------------
+  // The lifecycle moves answer a message-only envelope; `requestMessage` hands that message back, because a 200 can
+  // carry a follow-up the user must read (a memo that did not render, an e-mail that did not go: ruling R30).
+
+  /** GET /reports (evr.view): no `status` hides Cancelled, "All" shows every status (ruling R11). */
+  getReports: (params: EvrReportFilter) => request<EvrReportRowDto[]>({ url: reports, method: "GET", params }),
+
+  /** GET /reports/{id} (evr.view): the EVR with its signatures, signing requests, notes and history. 404 out of scope. */
+  getReport: (reportId: number) => request<EvrReportDetailDto>({ url: `${reports}/${reportId}`, method: "GET" }),
+
+  /** POST /reports (evr.edit): Raise EVR, a manual Draft Ready with a DRAFT- code. 400 / 404 / 409. */
+  createManual: (body: CreateManualEvrRequest) => request<EvrManualResultDto>({ url: reports, method: "POST", data: body }),
+
+  /** POST /reports/{id}/notes (evr.note): a note of at most 2,000 characters, on any status. */
+  addNote: (reportId: number, body: AddEvrNoteRequest) =>
+    request<EvrReportNoteDto>({ url: `${reports}/${reportId}/notes`, method: "POST", data: body }),
+
+  /** POST /reports/{id}/approve (evr.approve): the Approver signature; the message carries a memo warning, if any. */
+  approve: (reportId: number, body: ApproveEvrRequest) =>
+    requestMessage({ url: `${reports}/${reportId}/approve`, method: "POST", data: body }),
+
+  /** POST /reports/approve-many (evr.approve): 1 to 10 ids; always 200 with each item's outcome. */
+  approveMany: (body: ApproveManyEvrRequest) =>
+    request<EvrBulkResultDto>({ url: `${reports}/approve-many`, method: "POST", data: body, timeout: BULK_TIMEOUT_MS }),
+
+  /** POST /reports/{id}/issue (evr.approve): 409 until the memo is Generated. There is no bulk issue endpoint. */
+  issue: (reportId: number) => requestMessage({ url: `${reports}/${reportId}/issue`, method: "POST" }),
+
+  /** POST /reports/{id}/revert (evr.approve): Approved or Issued back to Draft Ready; the EVR- number is kept. */
+  revert: (reportId: number, body: EvrReasonRequest) =>
+    requestMessage({ url: `${reports}/${reportId}/revert`, method: "POST", data: body }),
+
+  /** POST /reports/{id}/cancel (evr.approve): any status but Cancelled (BR-EVR-008: nothing is deleted). */
+  cancel: (reportId: number, body: EvrReasonRequest) =>
+    requestMessage({ url: `${reports}/${reportId}/cancel`, method: "POST", data: body }),
+
+  /** POST /reports/{id}/mark-reviewed (evr.edit): a flagged Approved, Issued or Signed EVR. */
+  markReviewed: (reportId: number, body: EvrReasonRequest) =>
+    requestMessage({ url: `${reports}/${reportId}/mark-reviewed`, method: "POST", data: body }),
+
+  /** GET /reports/{id}/memo (evr.view): the memo PDF, rendered on demand (ruling R6). 409 for a cancelled EVR. */
+  downloadMemo: (reportId: number) => requestBlob({ url: `${reports}/${reportId}/memo`, method: "GET" }),
+
+  /** POST /reports/{id}/memo/regenerate (evr.edit): renders again and records Generated or Failed. */
+  regenerateMemo: (reportId: number) =>
+    request<EvrMemoStateDto>({ url: `${reports}/${reportId}/memo/regenerate`, method: "POST" }),
+
+  // ---- Signing requests (EvrReportsController, evr.edit) ----------------------------------------------------------
+
+  /** POST /reports/{id}/signing/send: an Issued EVR to its head (the default unless one is chosen), with Cc. */
+  sendForSigning: (reportId: number, body: SendEvrForSigningRequest) =>
+    requestMessage({ url: `${reports}/${reportId}/signing/send`, method: "POST", data: body }),
+
+  /** POST /reports/signing/send-many: 1 to 10 ids, each to its default head; always 200 with each item's outcome. */
+  sendManyForSigning: (body: SendManyEvrForSigningRequest) =>
+    request<EvrBulkResultDto>({ url: `${reports}/signing/send-many`, method: "POST", data: body, timeout: BULK_TIMEOUT_MS }),
+
+  /** POST /reports/signing/preview: 1 to 50 ids; the default head and the blocker of each. */
+  previewSigning: (body: EvrSigningPreviewRequest) =>
+    request<EvrSigningPreviewDto[]>({ url: `${reports}/signing/preview`, method: "POST", data: body }),
+
+  /** GET /reports/{id}/signing/head-candidates?search=: at most 20 employees who could sign as head. */
+  getHeadCandidates: (reportId: number, search: string) =>
+    request<EvrHeadCandidateDto[]>({
+      url: `${reports}/${reportId}/signing/head-candidates`, method: "GET", params: { search: search || undefined },
+    }),
+
+  /** POST /reports/{id}/signing/resend: e-mails the head until they sign, then the trainee. */
+  resendSigning: (reportId: number) => requestMessage({ url: `${reports}/${reportId}/signing/resend`, method: "POST" }),
+
+  /** POST /reports/{id}/signing/void: ends the Active request and removes the signatures it gathered. */
+  voidSigning: (reportId: number, body: EvrReasonRequest) =>
+    requestMessage({ url: `${reports}/${reportId}/signing/void`, method: "POST", data: body }),
 };

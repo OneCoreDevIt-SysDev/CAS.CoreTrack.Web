@@ -8,6 +8,7 @@ import { MOCK_ROLE, mockUser } from "./fixtures";
 import {
   DEPARTMENTS, ROSTER, RULE_SET_V1, TEAMS, addDays, certificationOf, daysOf, detailOf, extensions, nowStamp, remarks, today, trainees,
 } from "./evrData";
+import { traineeReportsOf } from "./evrReportData";
 
 /**
  * Mirrors the Trainee Attendance controllers Task 3a calls (EvrTraineesController, EvrDetectionController, the
@@ -26,15 +27,15 @@ import {
  */
 const evr = "/api/evr";
 
-const ok = <T,>(data?: T, message = "") => HttpResponse.json({ isSuccess: true, message, data });
-const fail = (status: number, message: string, errors?: Record<string, string[]>) => HttpResponse.json({ isSuccess: false, message, errors }, { status });
-const invalid = (errors: Record<string, string[]>) => fail(400, "One or more validation errors occurred.", errors);
+export const ok = <T,>(data?: T, message = "") => HttpResponse.json({ isSuccess: true, message, data });
+export const fail = (status: number, message: string, errors?: Record<string, string[]>) => HttpResponse.json({ isSuccess: false, message, errors }, { status });
+export const invalid = (errors: Record<string, string[]>) => fail(400, "One or more validation errors occurred.", errors);
 const notFound = (id: number) => fail(404, `Enrolment with id ${id} was not found.`);
 
-type Actor = "ADMIN" | "TEAM_LEAD" | "AGENT" | "NONE";
+export type Actor = "ADMIN" | "TEAM_LEAD" | "AGENT" | "NONE";
 
 /** Who the mock caller is (see the header). */
-function actor(request: Request): Actor {
+export function actor(request: Request): Actor {
   const preview = mockUser.canPreview ? request.headers.get(PREVIEW_HEADER) : null;
   if (MOCK_ROLE !== "full" || preview === "HR_PERSONNEL") return "NONE";
   if (preview === "AGENT") return "AGENT";
@@ -49,7 +50,7 @@ const GRANTS: Record<Actor, readonly string[]> = {
 };
 
 /** The [HasPermission] check: null when allowed. */
-function refused(request: Request, permission: string) {
+export function refused(request: Request, permission: string) {
   return GRANTS[actor(request)].includes(permission) ? null : fail(403, `Missing permission '${permission}'.`);
 }
 
@@ -67,7 +68,7 @@ function find(request: Request, id: number) {
 
 const stageOf = (day: number) => (day <= 30 ? "1-30" : day <= 60 ? "31-60" : day <= 90 ? "61-90" : "91+");
 
-const blank = (value: string | null | undefined) => !value || value.trim() === "";
+export const blank = (value: string | null | undefined) => !value || value.trim() === "";
 
 let nextRunId = 41;
 let nextRemarkId = 100;
@@ -118,7 +119,8 @@ export const traineeAttendanceHandlers = [
     const trainee = find(request, Number(params.id));
     if (!trainee) return notFound(Number(params.id));
     await delay(200);
-    return ok(detailOf(trainee));
+    // The Violation reports tab reads the report store (mocks/evrReportData.ts), so its links open the same EVRs.
+    return ok({ ...detailOf(trainee), reports: traineeReportsOf(trainee.enrolmentId) });
   }),
 
   http.post(`${evr}/trainees`, async ({ request }) => {

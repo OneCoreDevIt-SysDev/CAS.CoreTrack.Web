@@ -14,13 +14,15 @@ interface TraineeTabsProps {
   detail: EvrTraineeDetailDto;
   canAddRemark: boolean;
   onAddRemark: () => void;
+  canRaise: boolean;
+  onRaise: () => void;
 }
 
 /**
  * The Trainee Detail tabs (prototype §2): Day by day, Level events, Violation reports, Remarks, Certification. On
  * narrow screens the tab bar scrolls sideways rather than wrapping.
  */
-export function TraineeTabs({ detail, canAddRemark, onAddRemark }: TraineeTabsProps) {
+export function TraineeTabs({ detail, canAddRemark, onAddRemark, canRaise, onRaise }: TraineeTabsProps) {
   const [tab, setTab] = useState<TraineeTab>("days");
   const timeline = remarksTimeline(detail);
 
@@ -37,7 +39,7 @@ export function TraineeTabs({ detail, canAddRemark, onAddRemark }: TraineeTabsPr
       </div>
       <TabsContent value="days" className="min-w-0 pt-3"><DayByDayTab enrolmentId={detail.trainee.enrolmentId} /></TabsContent>
       <TabsContent value="events" className="min-w-0 pt-3"><LevelEventsTab events={detail.events} /></TabsContent>
-      <TabsContent value="reports" className="min-w-0 pt-3"><TraineeReportsTab reports={detail.reports} /></TabsContent>
+      <TabsContent value="reports" className="min-w-0 pt-3"><TraineeReportsTab reports={detail.reports} canRaise={canRaise} onRaise={onRaise} /></TabsContent>
       <TabsContent value="remarks" className="min-w-0 pt-3">
         <RemarksTab items={timeline} canAdd={canAddRemark} onAdd={onAddRemark} />
       </TabsContent>

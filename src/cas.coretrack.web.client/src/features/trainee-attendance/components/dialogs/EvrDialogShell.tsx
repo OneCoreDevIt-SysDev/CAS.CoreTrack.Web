@@ -22,6 +22,8 @@ export interface EvrDialogShellProps {
   cancelLabel?: string;
   /** Wider dialogs (Run detection). */
   wide?: boolean;
+  /** Keeps the submit button off, e.g. while there is nothing to send or the result is on screen. */
+  submitDisabled?: boolean;
   onSubmit: (event?: FormEvent) => void | Promise<void>;
   /** Cancel, Escape, an outside click or the X; the caller refuses it while saving. */
   onClose: () => void;
@@ -35,7 +37,7 @@ export interface EvrDialogShellProps {
  */
 export function EvrDialogShell({
   title, description, submitLabel, pendingLabel, isSubmitting, destructive = false, failure, footerNote,
-  cancelLabel = "Cancel", wide = false, onSubmit, onClose, children,
+  cancelLabel = "Cancel", wide = false, submitDisabled = false, onSubmit, onClose, children,
 }: EvrDialogShellProps) {
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
@@ -57,7 +59,7 @@ export function EvrDialogShell({
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>{cancelLabel}</Button>
-            <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={isSubmitting}>
+            <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={isSubmitting || submitDisabled}>
               {isSubmitting ? pendingLabel : submitLabel}
             </Button>
           </DialogFooter>

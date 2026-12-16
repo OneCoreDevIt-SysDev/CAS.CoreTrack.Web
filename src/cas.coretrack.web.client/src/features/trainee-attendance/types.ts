@@ -384,3 +384,217 @@ export interface EvrRosterTeamDto {
   defaultTeamLeadName?: string | null;
   memberCount: number;
 }
+
+// ---- Violation Reports, the EVR detail and signing requests (Task 3b; EvrReportDtos.cs) ---------------------------
+
+/** The memo's state (`EvrMemoStatus`): Issue needs Generated. */
+export type EvrMemoStatus = "None" | "Generated" | "Failed";
+
+/**
+ * The list's `status` query value (ruling R11): absent = every status but Cancelled, "All" = every status, any state
+ * = that state only (so "Cancelled" lists only cancelled EVRs).
+ */
+export type EvrReportStatusFilter = EvrReportStatus | "All";
+
+/** `EvrReportFilter`, the query string of GET api/evr/reports. Department and team are filtered on the rows (R27). */
+export interface EvrReportFilter {
+  status?: EvrReportStatusFilter;
+  level?: number;
+  /** Created date range, inclusive (`yyyy-MM-dd`). */
+  from?: string;
+  to?: string;
+  needsReview?: boolean;
+  signingState?: EvrSigningState;
+}
+
+/** `EvrReportRowDto`: one EVR on Violation Reports. Department and team are frozen on the EVR at creation. */
+export interface EvrReportRowDto {
+  reportId: number;
+  referenceCode: string;
+  enrolmentId: number;
+  employeeId: number;
+  eid?: string | null;
+  employeeName: string;
+  departmentName?: string | null;
+  teamName?: string | null;
+  level: number;
+  sanctionName: string;
+  sanctionOverride?: string | null;
+  /** The override when set, else the rule level's sanction. */
+  effectiveSanction: string;
+  policyBasis: string;
+  policyBasisOverride?: string | null;
+  overrideReason?: string | null;
+  /** "Absence, LateCount" as stored, or "Manual". */
+  triggerCounters: string;
+  /** `yyyy-MM-dd`, ascending. */
+  occurrenceDates: string[];
+  status: EvrReportStatus | (string & {});
+  needsReview: boolean;
+  isManual: boolean;
+  memoStatus: EvrMemoStatus | (string & {});
+  createdAt: string;
+  issuedDate?: string | null;
+  /** Absent when signing does not apply (Draft Ready, Approved, Cancelled before both signatures). */
+  signingState?: EvrSigningState | (string & {}) | null;
+  /** The head named on the Active signing request. */
+  headName?: string | null;
+}
+
+/** `EvrReportSignatureDto` (no image on the OPS detail). */
+export interface EvrReportSignatureDto {
+  role: "Approver" | "Head" | "Trainee" | (string & {});
+  signerName: string;
+  signedAt: string;
+}
+
+/** `EvrSigningRequestDto`. */
+export interface EvrSigningRequestDto {
+  signingRequestId: number;
+  headEmployeeId: number;
+  headName: string;
+  headEmail: string;
+  ccEmails: string[];
+  status: "Active" | "Completed" | "Voided" | (string & {});
+  sentBy: number;
+  sentByName?: string | null;
+  sentAt: string;
+  lastSentAt: string;
+  completedAt?: string | null;
+  voidedBy?: number | null;
+  voidedByName?: string | null;
+  voidedAt?: string | null;
+  voidReason?: string | null;
+}
+
+/** `EvrReportNoteDto`. */
+export interface EvrReportNoteDto {
+  reportNoteId: number;
+  note: string;
+  createdBy: number;
+  createdByName?: string | null;
+  createdAt: string;
+}
+
+/** `EvrReportDetailDto`: GET api/evr/reports/{id}. */
+export interface EvrReportDetailDto extends EvrReportRowDto {
+  employeePosition?: string | null;
+  previousLevel: number;
+  skippedLevels?: string | null;
+  supersededLevels?: string | null;
+  absenceCount: number;
+  lateCount: number;
+  lateMinutesTotal: number;
+  scorePercent?: number | null;
+  scorePoints?: number | null;
+  manualJustification?: string | null;
+  memoError?: string | null;
+  approvedBy?: number | null;
+  approvedAt?: string | null;
+  cancelledBy?: number | null;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
+  reviewedAt?: string | null;
+  traineeExplanation?: string | null;
+  signatures: EvrReportSignatureDto[];
+  signingRequests: EvrSigningRequestDto[];
+  notes: EvrReportNoteDto[];
+  /** Newest first; `detail` is JSON. */
+  history: EvrHistoryDto[];
+}
+
+/** `CreateManualEvrRequest`: Raise EVR. */
+export interface CreateManualEvrRequest {
+  enrolmentId: number;
+  level: number;
+  sanctionOverride?: string | null;
+  justification: string;
+}
+
+/** `EvrManualResultDto`. */
+export interface EvrManualResultDto {
+  reportId: number;
+  referenceCode: string;
+}
+
+/** `AddEvrNoteRequest`. */
+export interface AddEvrNoteRequest {
+  note: string;
+}
+
+/** `ApproveEvrRequest`: the Approver signature, a PNG data URL. */
+export interface ApproveEvrRequest {
+  signature: string;
+}
+
+/** `ApproveManyEvrRequest`: 1 to 10 ids, one signature. */
+export interface ApproveManyEvrRequest {
+  ids: number[];
+  signature: string;
+}
+
+/** `EvrReasonRequest`: revert, cancel, void and mark reviewed (required, at most 500). */
+export interface EvrReasonRequest {
+  reason: string;
+}
+
+/** `EvrMemoStateDto`: after Regenerate. */
+export interface EvrMemoStateDto {
+  memoStatus: EvrMemoStatus | (string & {});
+  memoError?: string | null;
+}
+
+/** `EvrBulkItemDto`. */
+export interface EvrBulkItemDto {
+  reportId: number;
+  message: string;
+}
+
+/** `EvrBulkResultDto`: always a 200; one item's failure never undoes another. Warnings are items done with a follow-up. */
+export interface EvrBulkResultDto {
+  doneCount: number;
+  failedCount: number;
+  failures: EvrBulkItemDto[];
+  warnings: EvrBulkItemDto[];
+}
+
+/** `SendEvrForSigningRequest`: no head = the trainee's default head. */
+export interface SendEvrForSigningRequest {
+  headEmployeeId?: number | null;
+  ccEmails?: string[];
+}
+
+/** `SendManyEvrForSigningRequest`: 1 to 10 ids, each to its default head. */
+export interface SendManyEvrForSigningRequest {
+  ids: number[];
+  ccEmails?: string[];
+}
+
+/** `EvrSigningPreviewRequest`: 1 to 50 ids. */
+export interface EvrSigningPreviewRequest {
+  ids: number[];
+}
+
+/** `EvrSigningPreviewDto`: the default head of one EVR and why it cannot be sent (`blocker`), if so. */
+export interface EvrSigningPreviewDto {
+  reportId: number;
+  referenceCode: string;
+  traineeName?: string | null;
+  headEmployeeId?: number | null;
+  headName?: string | null;
+  headEmail?: string | null;
+  blocker?: string | null;
+}
+
+/** `EvrHeadCandidateDto`: an employee who could sign as head (at most 20 per search). */
+export interface EvrHeadCandidateDto {
+  employeeId: number;
+  name: string;
+  eid?: string | null;
+  departmentName?: string | null;
+  position?: string | null;
+  email?: string | null;
+  hasLogin: boolean;
+  isHrisHead: boolean;
+  isTeamLead: boolean;
+}

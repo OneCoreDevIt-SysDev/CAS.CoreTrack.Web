@@ -45,6 +45,8 @@ import OvrSettingsPage from "@features/violationReports/setup/pages/OvrSettingsP
 import Sfr3DashboardPage from "@features/sfr3/pages/Sfr3DashboardPage";
 import AttendanceTrackerPage from "@features/trainee-attendance/pages/AttendanceTrackerPage";
 import TraineeDetailPage from "@features/trainee-attendance/pages/TraineeDetailPage";
+import ViolationReportsPage from "@features/trainee-attendance/pages/ViolationReportsPage";
+import EvrReportDetailPage from "@features/trainee-attendance/pages/EvrReportDetailPage";
 import { HrModeShell } from "@shared/coretrack/components/HrModeShell";
 
 export const router = createBrowserRouter(
@@ -211,7 +213,9 @@ export const router = createBrowserRouter(
                 },
                 // Trainee Attendance (Plan 09). The Tracker and the Trainee Detail read with evr.view (EvrTraineesController
                 // GET / and GET /{id}); the writes inside check evr.enrol, evr.detect and evr.note. The server also scopes
-                // every row (ScopePolicies.Evr: 404 out of scope; an Agent gets an empty Tracker).
+                // every row (ScopePolicies.Evr: 404 out of scope; an Agent gets an empty Tracker). Violation Reports and
+                // the EVR detail read with evr.view too (EvrReportsController GET / and GET /{id}); their actions check
+                // evr.approve, evr.edit and evr.note.
                 {
                   element: <PermissionGuard permission="evr.view" />,
                   children: [
@@ -219,6 +223,8 @@ export const router = createBrowserRouter(
                     { path: ROUTES.traineeAttendanceTraineeRoot, element: <Navigate to={ROUTES.traineeAttendanceTracker} replace /> },
                     { path: ROUTES.traineeAttendanceTracker, element: <AttendanceTrackerPage /> },
                     { path: ROUTES.traineeAttendanceTrainee, element: <TraineeDetailPage /> },
+                    { path: ROUTES.traineeAttendanceViolationReports, element: <ViolationReportsPage /> },
+                    { path: ROUTES.traineeAttendanceReport, element: <EvrReportDetailPage /> },
                   ],
                 },
                 // Dev-only component showcase. `import.meta.env.DEV` is the literal `false` in a

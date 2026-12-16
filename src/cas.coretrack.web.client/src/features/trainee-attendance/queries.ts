@@ -5,9 +5,20 @@ import { createCrudQueries } from "@shared/api/queryFactory";
 import type { ApiError } from "@shared/api/httpClient";
 import type { DropDownDto } from "@shared/types/api.types";
 import { evrApi } from "@features/trainee-attendance/api";
+import { MAX_PREVIEW, chunk } from "@features/trainee-attendance/lib/bulk";
 import type {
+  AddEvrNoteRequest,
   AddEvrRemarkRequest,
+  CreateManualEvrRequest,
   EnrolEvrTraineeRequest,
+  EvrHeadCandidateDto,
+  EvrManualResultDto,
+  EvrReasonRequest,
+  EvrReportDetailDto,
+  EvrReportFilter,
+  EvrReportNoteDto,
+  EvrReportRowDto,
+  EvrSigningPreviewDto,
   EvrCapabilitiesDto,
   EvrCertificationDetailDto,
   EvrDetectionRunDto,
@@ -124,3 +135,67 @@ export const useAddEvrRemark = () =>
 /** Every outcome of a run is a 200 with the run (ruling R26), so a Failed run refreshes the lists too. */
 export const useRunEvrDetection = () =>
   useEvrMutation<RunEvrDetectionRequest, EvrDetectionRunDto>((body) => evrApi.runDetection(body));
+
+// ---- Violation Reports and the EVR detail (Task 3b) ---------------------------------------------------------------
+
+/** The Violation Reports list for the server-side filters; keeps the previous rows on screen while a filter reloads. */
+export function useEvrReports(filter: EvrReportFilter): UseQueryResult<EvrReportRowDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "reports", filter],
+    queryFn: () => evrApi.getReports(filter),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** One EVR (the detail page). A 404 is final (missing or out of scope, ADR 0006): no retry. */
+export function useEvrReport(reportId: number | null): UseQueryResult<EvrReportDetailDto, ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "report", reportId],
+    queryFn: () => evrApi.getReport(reportId as number),
+    enabled: reportId !== null && reportId > 0,
+    retry: (count, error) => error.status !== 404 && error.status !== 403 && count < 2,
+  });
+}
+
+/** The default head and blocker of each EVR a send would cover (1 to 50 ids per call). */
+export function useEvrSigningPreview(ids: readonly number[]): UseQueryResult<EvrSigningPreviewDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "signing-preview", ids],
+    queryFn: async () => {
+      const pages = await Promise.all(chunk(ids, MAX_PREVIEW).map((part) => evrApi.previewSigning({ ids: part })));
+      return pages.flat();
+    },
+    enabled: ids.length > 0,
+    retry: false,
+  });
+}
+
+/** Employees who could sign as head for one EVR (Send for signing's "Choose another"). */
+export function useEvrHeadCandidates(reportId: number, search: string, enabled: boolean): UseQueryResult<EvrHeadCandidateDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "head-candidates", reportId, search],
+    queryFn: () => evrApi.getHeadCandidates(reportId, search),
+    enabled,
+    placeholderData: (previous) => previous,
+  });
+}
+
+export const useCreateManualEvr = () =>
+  useEvrMutation<CreateManualEvrRequest, EvrManualResultDto>((body) => evrApi.createManual(body));
+
+export const useAddEvrNote = () =>
+  useEvrMutation<{ id: number; body: AddEvrNoteRequest }, EvrReportNoteDto>(({ id, body }) => evrApi.addNote(id, body));
+
+/** The reason moves (revert, cancel, void, mark reviewed); each resolves to the server's message. */
+export const useEvrReasonMove = (move: (id: number, body: EvrReasonRequest) => Promise<string>) =>
+  useEvrMutation<{ id: number; body: EvrReasonRequest }, string>(({ id, body }) => move(id, body));
+
+/** Issue, resend and regenerate: one id, no body. */
+export const useEvrIdMove = <TResult,>(move: (id: number) => Promise<TResult>) => useEvrMutation<number, TResult>(move);
+
+/**
+ * Any multi-step write (Approve & issue, a bulk send) whose steps collect their own outcomes and never reject: every
+ * EVR read is refreshed when it settles.
+ */
+export const useEvrBatch = <TVariables, TResult>(run: (variables: TVariables) => Promise<TResult>) =>
+  useEvrMutation<TVariables, TResult>(run);
