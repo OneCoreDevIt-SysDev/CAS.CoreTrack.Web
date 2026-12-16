@@ -21,7 +21,9 @@ import { traineeReportsOf } from "./evrReportData";
  * as HR, holds no evr code (403, ruling R13 (bm)). A preview as Agent holds evr.view and evr.acknowledge: an empty
  * Tracker and a 404 on every trainee (2b decision 9). Switches, in sessionStorage:
  * - `coretrack.mock.evrRole = "TEAM_LEAD"`: a TL with evr.view/note/team/acknowledge who reaches team Alpha only; no
- *   Add trainee or Run detection, and the roster endpoints answer 403 (ruling R27).
+ *   Add trainee or Run detection, and the roster endpoints answer 403 (ruling R27). `"AGENT"` (Task 4b): an Agent
+ *   without a preview, so the trainee can sign on the sign page (see mocks/evrSigning.ts).
+ * The rule-set reads and the create are in mocks/evrSigning.ts (Task 4b), over a store a new version is added to.
  * - `coretrack.mock.evrRun = "errors" | "failed" | "busy" | "norules"`: the next runs answer CompletedWithErrors,
  *   Failed (both 200, ruling R26), or the 409 of a run in progress / no rule set.
  * - `coretrack.mock.evrEmpty = "1"`: no trainees at all (the empty states).
@@ -40,7 +42,9 @@ export function actor(request: Request): Actor {
   const preview = mockUser.canPreview ? request.headers.get(PREVIEW_HEADER) : null;
   if (MOCK_ROLE !== "full" || preview === "HR_PERSONNEL") return "NONE";
   if (preview === "AGENT") return "AGENT";
-  return sessionStorage.getItem("coretrack.mock.evrRole") === "TEAM_LEAD" ? "TEAM_LEAD" : "ADMIN";
+  const role = sessionStorage.getItem("coretrack.mock.evrRole");
+  // "AGENT" without a preview (Task 4b): the trainee who signs on the sign page (a preview is read-only, so cannot).
+  return role === "TEAM_LEAD" ? "TEAM_LEAD" : role === "AGENT" ? "AGENT" : "ADMIN";
 }
 
 const GRANTS: Record<Actor, readonly string[]> = {
@@ -241,12 +245,7 @@ export const traineeAttendanceHandlers = [
 
   http.get(`${evr}/detection/runs`, ({ request }) => refused(request, "evr.detect") ?? ok([])),
 
-  // ---- Rule sets and certification (evr.view) --------------------------------------------------------------------
-  http.get(`${evr}/rule-sets/active`, ({ request }) =>
-    refused(request, "evr.view")
-      ?? (sessionStorage.getItem("coretrack.mock.evrRun") === "norules" ? fail(404, "No rule set is effective today.") : ok(RULE_SET_V1))),
-
-  http.get(`${evr}/rule-sets`, ({ request }) => refused(request, "evr.view") ?? ok([RULE_SET_V1])),
+  // ---- Certification (evr.view); the rule-set handlers moved to evrSigning.ts (Task 4b) -----------------------------
 
   http.get(`${evr}/certifications/:id`, ({ request, params }) => {
     const denied = refused(request, "evr.view");

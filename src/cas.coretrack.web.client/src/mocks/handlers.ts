@@ -21,6 +21,7 @@ import { sfr3Handlers } from "./sfr3";
 import { traineeAttendanceHandlers } from "./traineeAttendance";
 import { evrReportHandlers } from "./evrReports";
 import { evrRosterHandlers } from "./evrRosters";
+import { evrSigningHandlers } from "./evrSigning";
 
 function ok<T>(data: T, message = ""): ApiResponse<T> {
   return { isSuccess: true, message, data };
@@ -94,4 +95,5 @@ export const handlers = [
   ...traineeAttendanceHandlers,
   ...evrReportHandlers,
   ...evrRosterHandlers,
+  ...evrSigningHandlers,
 ];

@@ -8,3 +8,7 @@ export const traineePath = (enrolmentId: number) =>
 /** The EVR detail of one report (from Violation Reports and the Trainee Detail's Violation reports tab). */
 export const reportPath = (reportId: number) =>
   generatePath(ROUTES.traineeAttendanceReport, { reportId: String(reportId) });
+
+/** The EVR sign page (both signers; the signing e-mails link here: `EvrSigningEmail.SignPagePath`). */
+export const signPath = (reportId: number) =>
+  generatePath(ROUTES.traineeAttendanceSign, { reportId: String(reportId) });

@@ -6,8 +6,16 @@ import type {
   AddEvrRemarkRequest,
   ApproveEvrRequest,
   ApproveManyEvrRequest,
+  CreateEvrRuleSetRequest,
   CreateManualEvrRequest,
   EnrolEvrTraineeRequest,
+  EvrMyReportDto,
+  EvrSignPageDto,
+  EvrTeamReportDto,
+  EvrTeamReportFilter,
+  SignEvrRequest,
+  TeamCancelManyEvrRequest,
+  TeamSignManyEvrRequest,
   EvrBulkResultDto,
   EvrHeadCandidateDto,
   EvrManualResultDto,
@@ -50,6 +58,8 @@ import type {
 const evr = "/api/evr";
 const trainees = `${evr}/trainees`;
 const reports = `${evr}/reports`;
+const signing = `${evr}/signing`;
+const team = `${evr}/team`;
 
 /**
  * A run re-scores every trainee in the range in one request; the shared client's 30 s default would give up while the
@@ -133,6 +143,14 @@ export const evrApi = {
 
   /** GET /rule-sets/active: the global set effective today; 404 when there is none. */
   getActiveRuleSet: () => request<EvrRuleSetDto>({ url: `${evr}/rule-sets/active`, method: "GET" }),
+
+  /**
+   * POST /rule-sets (evr.settings, reach All; Task 4b): the next version, never an edit. 400 with every rule error at
+   * once under `RuleSet`, and the text bounds under `Levels[i].SanctionName` / `Levels[i].CertificationEffectText`; 409
+   * when another version was created at the same time.
+   */
+  createRuleSet: (body: CreateEvrRuleSetRequest) =>
+    request<EvrRuleSetDto>({ url: `${evr}/rule-sets`, method: "POST", data: body }),
 
   /** GET /certifications/{enrolmentId}: the frozen summary with its history; 404 before it is finalised. */
   getCertification: (enrolmentId: number) =>
@@ -254,4 +272,46 @@ export const evrApi = {
   /** POST /reports/{id}/signing/void: ends the Active request and removes the signatures it gathered. */
   voidSigning: (reportId: number, body: EvrReasonRequest) =>
     requestMessage({ url: `${reports}/${reportId}/signing/void`, method: "POST", data: body }),
+
+  // ---- My EVRs and the EVR sign page (EvrSigningController, evr.acknowledge; Task 4b) ------------------------------
+  // The sign page serves both signers: the head named on the request first, then the trainee (BR-EVR-004). The server
+  // answers 404 when the EVR is out of reach or not Issued / Signed, and 403 when the caller is not its signer.
+
+  /** GET /signing/my: the caller's own Issued and Signed EVRs (ruling R13 (bt)), newest issued first. */
+  getMyEvrs: () => request<EvrMyReportDto[]>({ url: `${signing}/my`, method: "GET" }),
+
+  /** GET /signing/to-sign?includeSigned=: EVRs waiting on the caller (as head, or as trainee after the head). */
+  getEvrsToSign: (includeSigned: boolean) =>
+    request<EvrMyReportDto[]>({ url: `${signing}/to-sign`, method: "GET", params: { includeSigned } }),
+
+  /** GET /signing/{id}: the sign page, with the caller's role, `canSign` and the waiting message. */
+  getSignPage: (reportId: number) => request<EvrSignPageDto>({ url: `${signing}/${reportId}`, method: "GET" }),
+
+  /** GET /signing/{id}/memo: the memo PDF for a signer, rendered on demand with the signatures so far (ruling R6). */
+  downloadSignMemo: (reportId: number) => requestBlob({ url: `${signing}/${reportId}/memo`, method: "GET" }),
+
+  /** POST /signing/{id}/sign-head: the head named on the Active request signs; 409 once signed (a race included). */
+  signAsHead: (reportId: number, signature: string) =>
+    requestMessage({ url: `${signing}/${reportId}/sign-head`, method: "POST", data: { signature } satisfies SignEvrRequest }),
+
+  /** POST /signing/{id}/sign-trainee: the trainee acknowledges after the head, with an optional explanation (≤ 2,000). */
+  signAsTrainee: (reportId: number, body: SignEvrRequest) =>
+    requestMessage({ url: `${signing}/${reportId}/sign-trainee`, method: "POST", data: body }),
+
+  // ---- Team Violation Reports (EvrTeamController, evr.team; Task 4b) -----------------------------------------------
+
+  /** GET /team/reports: the team's EVRs, each with `canSign` / `canCancel`. No `status` hides Cancelled (ruling R11). */
+  getTeamReports: (params: EvrTeamReportFilter) =>
+    request<EvrTeamReportDto[]>({ url: `${team}/reports`, method: "GET", params }),
+
+  /** GET /team/{id}/memo: the memo PDF of a team EVR (404 out of reach, 409 for a cancelled EVR). */
+  downloadTeamMemo: (reportId: number) => requestBlob({ url: `${team}/${reportId}/memo`, method: "GET" }),
+
+  /** POST /team/sign-many: 1 to 10 ids, signed as immediate head; always 200 with each item's outcome. */
+  teamSignMany: (body: TeamSignManyEvrRequest) =>
+    request<EvrBulkResultDto>({ url: `${team}/sign-many`, method: "POST", data: body, timeout: BULK_TIMEOUT_MS }),
+
+  /** POST /team/cancel-many: 1 to 10 Issued ids with one reason; always 200 with each item's outcome. */
+  teamCancelMany: (body: TeamCancelManyEvrRequest) =>
+    request<EvrBulkResultDto>({ url: `${team}/cancel-many`, method: "POST", data: body, timeout: BULK_TIMEOUT_MS }),
 };

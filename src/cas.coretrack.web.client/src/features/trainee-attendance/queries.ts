@@ -9,9 +9,14 @@ import { MAX_PREVIEW, chunk } from "@features/trainee-attendance/lib/bulk";
 import type {
   AddEvrNoteRequest,
   AddEvrRemarkRequest,
+  CreateEvrRuleSetRequest,
   CreateManualEvrRequest,
   EnrolEvrTraineeRequest,
   EvrHeadCandidateDto,
+  EvrMyReportDto,
+  EvrSignPageDto,
+  EvrTeamReportDto,
+  EvrTeamReportFilter,
   EvrManualResultDto,
   EvrReasonRequest,
   EvrReportDetailDto,
@@ -270,3 +275,72 @@ export const useEvrIdMove = <TResult,>(move: (id: number) => Promise<TResult>) =
  */
 export const useEvrBatch = <TVariables, TResult>(run: (variables: TVariables) => Promise<TResult>) =>
   useEvrMutation<TVariables, TResult>(run);
+
+// ---- My EVRs, the sign page, Team Violation Reports and Rule Settings (Task 4b) -----------------------------------
+
+/** A 403 (not a signer) or a 404 (out of reach, or not Issued / Signed) is final: no retry. */
+const finalOnRefusal = (count: number, error: ApiError) => error.status !== 404 && error.status !== 403 && count < 2;
+
+/** My EVRs: the caller's own Issued and Signed EVRs (evr.acknowledge). */
+export function useMyEvrs(): UseQueryResult<EvrMyReportDto[], ApiError> {
+  return useQuery({ queryKey: [...keys.all, "signing", "my"], queryFn: () => evrApi.getMyEvrs() });
+}
+
+/** EVRs waiting on the caller as head (or as trainee after the head); `includeSigned` adds the rest. */
+export function useEvrsToSign(includeSigned: boolean): UseQueryResult<EvrMyReportDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "signing", "to-sign", includeSigned],
+    queryFn: () => evrApi.getEvrsToSign(includeSigned),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** The sign page of one EVR. */
+export function useEvrSignPage(reportId: number | null): UseQueryResult<EvrSignPageDto, ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "signing", "page", reportId],
+    queryFn: () => evrApi.getSignPage(reportId as number),
+    enabled: reportId !== null && reportId > 0,
+    retry: finalOnRefusal,
+  });
+}
+
+/**
+ * The memo PDF shown on the sign page, keyed by the signatures present (`memoVersion`): it renders again once someone
+ * signs, because the memo carries the signatures. Deliberately outside the "evr" key root: refreshing the EVR reads
+ * after a write must not render the old version's memo once more before the new version's key takes over.
+ */
+export function useEvrSignMemo(reportId: number, version: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["evr-sign-memo", reportId, version],
+    queryFn: () => evrApi.downloadSignMemo(reportId),
+    enabled,
+    retry: false,
+    staleTime: Infinity,
+  });
+}
+
+/** Team Violation Reports for the server's status filter; keeps the previous rows on screen while it reloads. */
+export function useEvrTeamReports(filter: EvrTeamReportFilter): UseQueryResult<EvrTeamReportDto[], ApiError> {
+  return useQuery({
+    queryKey: [...keys.all, "team", filter],
+    queryFn: () => evrApi.getTeamReports(filter),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** Every rule set version, newest first (evr.view). */
+export function useEvrRuleSets(): UseQueryResult<EvrRuleSetDto[], ApiError> {
+  return useQuery({ queryKey: [...keys.all, "rule-sets", "all"], queryFn: () => evrApi.getRuleSets() });
+}
+
+/** Signs as the head or as the trainee; resolves to the server's message. */
+export const useSignEvr = () =>
+  useEvrMutation<{ id: number; role: "Head" | "Trainee"; signature: string; explanation: string | null }, string>(
+    ({ id, role, signature, explanation }) =>
+      (role === "Head" ? evrApi.signAsHead(id, signature) : evrApi.signAsTrainee(id, { signature, explanation })),
+  );
+
+/** A new rule set version (evr.settings). */
+export const useCreateEvrRuleSet = () =>
+  useEvrMutation<CreateEvrRuleSetRequest, EvrRuleSetDto>((body) => evrApi.createRuleSet(body));

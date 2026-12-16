@@ -670,3 +670,147 @@ export interface EvrHeadCandidateDto {
   isHrisHead: boolean;
   isTeamLead: boolean;
 }
+
+// ---- My EVRs, the EVR sign page and Team Violation Reports (Task 4b; EvrReportDtos.cs) -----------------------------
+
+/** `EvrMyReportDto`: one row of My EVRs (GET api/evr/signing/my) or EVRs to sign (GET api/evr/signing/to-sign). */
+export interface EvrMyReportDto {
+  reportId: number;
+  referenceCode: string;
+  traineeName: string;
+  eid?: string | null;
+  departmentName?: string | null;
+  level: number;
+  /** The override when set, else the rule level's sanction. */
+  sanction: string;
+  issuedDate?: string | null;
+  /** Issued or Signed only (ruling R13 (bt)). */
+  status: EvrReportStatus | (string & {});
+  signingState?: EvrSigningState | (string & {}) | null;
+  memoAvailable: boolean;
+  headSignedAt?: string | null;
+  traineeSignedAt?: string | null;
+}
+
+/** `EvrSignPageSignatureDto`: the head's or the trainee's signature, with its image. */
+export interface EvrSignPageSignatureDto {
+  role: "Head" | "Trainee" | (string & {});
+  signerName: string;
+  signedAt: string;
+  /** The PNG data URL. */
+  signature: string;
+}
+
+/** How the caller relates to an EVR on the sign page. */
+export type EvrSignerRole = "Head" | "Trainee";
+
+/**
+ * `EvrSignPageDto`: GET api/evr/signing/{id}, for the head named on the request or the EVR's trainee. 404 when the EVR
+ * is out of reach or not Issued / Signed; 403 when the caller can see it but is not a signer.
+ */
+export interface EvrSignPageDto {
+  reportId: number;
+  referenceCode: string;
+  traineeName: string;
+  eid?: string | null;
+  position?: string | null;
+  departmentName?: string | null;
+  teamName?: string | null;
+  level: number;
+  sanction: string;
+  policyBasis: string;
+  /** `yyyy-MM-dd`, ascending. */
+  occurrenceDates: string[];
+  absenceCount: number;
+  lateCount: number;
+  lateMinutesTotal: number;
+  issuedDate?: string | null;
+  status: EvrReportStatus | (string & {});
+  signingState?: EvrSigningState | (string & {}) | null;
+  headName?: string | null;
+  myRole: EvrSignerRole | (string & {});
+  canSign: boolean;
+  /** Why the caller cannot sign now (the server's 409 / 403 text), shown as is. */
+  waitingMessage?: string | null;
+  traineeExplanation?: string | null;
+  memoAvailable: boolean;
+  /** Head and Trainee only, oldest first. */
+  signatures: EvrSignPageSignatureDto[];
+}
+
+/** `SignEvrRequest`: the explanation (at most 2,000 characters) is the trainee's only. */
+export interface SignEvrRequest {
+  signature: string;
+  explanation?: string | null;
+}
+
+/** `EvrTeamReportDto`: one EVR on Team Violation Reports (GET api/evr/team/reports). */
+export interface EvrTeamReportDto {
+  reportId: number;
+  referenceCode: string;
+  employeeId: number;
+  eid?: string | null;
+  traineeName: string;
+  /** The trainee's current Team Roster team and its effective lead. */
+  teamName?: string | null;
+  teamLeadName?: string | null;
+  level: number;
+  sanctionName: string;
+  sanctionOverride?: string | null;
+  effectiveSanction: string;
+  status: EvrReportStatus | (string & {});
+  signingState?: EvrSigningState | (string & {}) | null;
+  /** The head named on the Active request. */
+  headName?: string | null;
+  createdAt: string;
+  issuedDate?: string | null;
+  memoAvailable: boolean;
+  /** The caller is the head named on the Active request and has not signed yet. */
+  canSign: boolean;
+  /** The EVR is Issued and not the caller's own (a team lead cancels Issued EVRs only). */
+  canCancel: boolean;
+}
+
+/** The query string of GET api/evr/team/reports: no `status` hides Cancelled, "All" shows every status (ruling R11). */
+export interface EvrTeamReportFilter {
+  status?: EvrReportStatusFilter;
+}
+
+/** `TeamSignManyEvrRequest`: 1 to 10 ids, one head signature. */
+export interface TeamSignManyEvrRequest {
+  ids: number[];
+  signature: string;
+}
+
+/** `TeamCancelManyEvrRequest`: 1 to 10 ids, a reason of at most 500 characters. */
+export interface TeamCancelManyEvrRequest {
+  ids: number[];
+  reason: string;
+}
+
+// ---- Rule Settings (Task 4b; EvrDtos.cs) ---------------------------------------------------------------------------
+
+/** `EvrRuleLevelRequest`: a null bound switches that counter off at this level. */
+export interface EvrRuleLevelRequest {
+  level: number;
+  minAbsences: number | null;
+  minLateCount: number | null;
+  minLateMinutesExclusive: number | null;
+  scorePercent: number | null;
+  sanctionName: string;
+  certificationEffectText: string | null;
+}
+
+/**
+ * `CreateEvrRuleSetRequest`: POST api/evr/rule-sets (evr.settings, reach All), validated by `EvrRuleSetValidator` (every
+ * error at once, 400 under `RuleSet`) and `CreateEvrRuleSetRequestValidator` (`Levels[i].SanctionName`, ...).
+ * `draftOnSameLevelOccurrence` is never shown (ruling R13 (bp)): the new version carries the base version's value.
+ */
+export interface CreateEvrRuleSetRequest {
+  effectiveDate: string;
+  graceMinutes: number;
+  settlementDays: number;
+  scoreWeightPercent: number;
+  draftOnSameLevelOccurrence: boolean;
+  levels: EvrRuleLevelRequest[];
+}

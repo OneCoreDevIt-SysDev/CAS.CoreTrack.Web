@@ -1,4 +1,5 @@
 import * as yup from "yup";
+import { manilaToday } from "@features/trainee-attendance/lib/dates";
 
 /**
  * Immediate feedback that mirrors `EvrValidators.cs` (same rules, the server's wording); the server checks everything
@@ -233,3 +234,57 @@ export const assignmentSchema = yup.object({
 });
 
 export type AssignmentValues = yup.InferType<typeof assignmentSchema>;
+
+// ---- The EVR sign page (Task 4b; SignEvrRequestValidator, EvrSigningRules) ------------------------------------------
+
+/** `EvrSigningRules.MaxExplanationLength`: the trainee's optional explanation. */
+export const EVR_EXPLANATION_LIMIT = 2000;
+
+/**
+ * `SignEvrRequestValidator`: the trainee's explanation is optional, at most 2,000 characters after trimming. The 400
+ * comes back keyed `explanation` (or `Explanation`), so `applyServerErrors` lands it on this field.
+ */
+export const signExplanationSchema = yup.object({
+  explanation: yup.string().defined().trim()
+    .max(EVR_EXPLANATION_LIMIT, `The explanation is limited to ${EVR_EXPLANATION_LIMIT} characters.`),
+});
+
+export type SignExplanationValues = yup.InferType<typeof signExplanationSchema>;
+
+// ---- Rule Settings (Task 4b; EvrRuleSetValidator, CreateEvrRuleSetRequestValidator) --------------------------------
+// The single-field rules, in the server's words where it has them. The rules across levels (bounds that increase,
+// counters on at every level or none, scores that decrease) are `ruleLevelProblems` in lib/ruleSettings.ts.
+
+const WHOLE = /^\d+$/;
+const DECIMAL = /^\d+(\.\d{1,2})?$/;
+const wholeNumber = "Enter a whole number.";
+
+/** A non-negative whole number; empty allowed when `optional` (a counter switched off). */
+const wholeField = (message: string, optional = false) =>
+  yup.string().defined().trim().test("whole", function whole(value) {
+    if (!value) return optional || this.createError({ message });
+    return WHOLE.test(value) || this.createError({ message: wholeNumber });
+  });
+
+export const ruleSetSchema = yup.object({
+  effectiveDate: yup.string().defined().required(EVR_MESSAGES.dateRequired)
+    .test("not-past", "Effective date cannot be in the past.", (value) => !value || value >= manilaToday()),
+  graceMinutes: wholeField("Grace minutes cannot be negative."),
+  settlementDays: wholeField("Settlement days cannot be negative."),
+  scoreWeightPercent: yup.string().defined().trim().test("weight", "Score weight must be above 0 and at most 100.",
+    (value) => Boolean(value) && DECIMAL.test(value ?? "") && Number(value) > 0 && Number(value) <= 100),
+  levels: yup.array().defined().of(yup.object({
+    level: yup.number().defined(),
+    minAbsences: wholeField("", true),
+    minLateCount: wholeField("", true),
+    minLateMinutesExclusive: wholeField("", true),
+    scorePercent: yup.string().defined().trim().test("score", function score(value) {
+      const level = (this.parent as { level: number }).level;
+      if (level === 4) return !value || this.createError({ message: "Level 4 has no score (Below Certification Threshold)." });
+      if (!value) return this.createError({ message: "Levels 1 to 3 need a score." });
+      return DECIMAL.test(value) || this.createError({ message: "Enter a number with at most 2 decimals." });
+    }),
+    sanctionName: yup.string().defined().trim().required("Every level needs a sanction name.")
+      .max(200, "The sanction name is limited to 200 characters."),
+  })),
+});

@@ -50,6 +50,10 @@ import EvrReportDetailPage from "@features/trainee-attendance/pages/EvrReportDet
 import CertificationSummaryPage from "@features/trainee-attendance/pages/CertificationSummaryPage";
 import RosterPage from "@features/trainee-attendance/pages/RosterPage";
 import TeamRosterPage from "@features/trainee-attendance/pages/TeamRosterPage";
+import TeamViolationReportsPage from "@features/trainee-attendance/pages/TeamViolationReportsPage";
+import MyEvrsPage from "@features/trainee-attendance/pages/MyEvrsPage";
+import EvrSignPage from "@features/trainee-attendance/pages/EvrSignPage";
+import RuleSettingsPage from "@features/trainee-attendance/pages/RuleSettingsPage";
 import { HrModeShell } from "@shared/coretrack/components/HrModeShell";
 
 export const router = createBrowserRouter(
@@ -241,6 +245,28 @@ export const router = createBrowserRouter(
                     { path: ROUTES.traineeAttendanceRoster, element: <RosterPage /> },
                     { path: ROUTES.traineeAttendanceTeamRoster, element: <TeamRosterPage /> },
                   ],
+                },
+                // Team Violation Reports: every EvrTeamController route is evr.team (the list, the memo, sign-many and
+                // cancel-many). Its View EVR Detail item is offered only with evr.view (the detail's own guard).
+                {
+                  element: <PermissionGuard permission="evr.team" />,
+                  children: [{ path: ROUTES.traineeAttendanceTeamReports, element: <TeamViolationReportsPage /> }],
+                },
+                // My EVRs and the sign page: every EvrSigningController route is evr.acknowledge (GET my, to-sign, {id},
+                // {id}/memo; POST sign-head, sign-trainee). The server answers 404 out of reach and 403 for a non-signer.
+                {
+                  element: <PermissionGuard permission="evr.acknowledge" />,
+                  children: [
+                    { path: ROUTES.traineeAttendanceMyEvrs, element: <MyEvrsPage /> },
+                    { path: ROUTES.traineeAttendanceSignRoot, element: <Navigate to={ROUTES.traineeAttendanceMyEvrs} replace /> },
+                    { path: ROUTES.traineeAttendanceSign, element: <EvrSignPage /> },
+                  ],
+                },
+                // Rule Settings: the Admin page of the menu grant evr.settings (POST api/evr/rule-sets; the server also
+                // requires reach All). Its reads are evr.view, which every evr.settings holder also has.
+                {
+                  element: <PermissionGuard permission="evr.settings" />,
+                  children: [{ path: ROUTES.traineeAttendanceRuleSettings, element: <RuleSettingsPage /> }],
                 },
                 // Dev-only component showcase. `import.meta.env.DEV` is the literal `false` in a
                 // production build, so this branch and its lazy import are dropped from the bundle.

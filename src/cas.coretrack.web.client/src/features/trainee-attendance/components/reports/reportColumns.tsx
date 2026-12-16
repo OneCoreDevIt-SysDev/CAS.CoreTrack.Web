@@ -20,8 +20,17 @@ const MIXED = "data-[state=indeterminate]:border-primary data-[state=indetermina
   + "data-[state=indeterminate]:before:h-0.5 data-[state=indeterminate]:before:w-2 data-[state=indeterminate]:before:rounded-full "
   + "data-[state=indeterminate]:before:bg-primary-foreground";
 
-function selectColumn(selection: ReportSelection, pageRows: readonly EvrReportRowDto[]): ColumnDef<EvrReportRowDto, unknown> {
-  const pageIds = pageRows.map((r) => r.reportId);
+/** What a select column reads from a selection (Violation Reports' and Team Violation Reports' selection hooks). */
+export type SelectableRows = Pick<ReportSelection, "isSelected" | "toggle" | "togglePage">;
+
+/**
+ * The selection-mode checkbox column: one box per row and a page box (all / none / part). A row `selectable` rejects
+ * shows a disabled box and is left out of the page box (Team Violation Reports: only rows a bulk action applies to).
+ */
+export function selectColumn<T extends { reportId: number; referenceCode: string }>(
+  selection: SelectableRows, pageRows: readonly T[], selectable: (row: T) => boolean = () => true,
+): ColumnDef<T, unknown> {
+  const pageIds = pageRows.filter(selectable).map((r) => r.reportId);
   const onPage = pageIds.filter((id) => selection.isSelected(id)).length;
   return {
     id: "select",
@@ -37,6 +46,7 @@ function selectColumn(selection: ReportSelection, pageRows: readonly EvrReportRo
     cell: ({ row }) => (
       <Checkbox
         checked={selection.isSelected(row.original.reportId)}
+        disabled={!selectable(row.original)}
         onCheckedChange={(value) => selection.toggle(row.original.reportId, value === true)}
         aria-label={`Select ${row.original.referenceCode}`}
       />

@@ -67,6 +67,17 @@ export const ROUTES = {
   traineeAttendanceCertification: "/trainee-attendance/certification-summary",
   traineeAttendanceRoster: "/trainee-attendance/roster",
   traineeAttendanceTeamRoster: "/trainee-attendance/team-roster",
+  /** Team Violation Reports (evr.team) and Rule Settings (evr.settings); the menu rows already exist. */
+  traineeAttendanceTeamReports: "/trainee-attendance/team-violation-reports",
+  traineeAttendanceRuleSettings: "/trainee-attendance/rule-settings",
+  /** My EVRs (evr.acknowledge): fixed by DashboardModuleCatalog (Home's Attendance EVR row links to it). */
+  traineeAttendanceMyEvrs: "/trainee-attendance/my-evrs",
+  /**
+   * The EVR sign page for the head and the trainee, fixed by the signing e-mails (EvrSigningEmail.SignPagePath). The bare
+   * `/sign` segment redirects to My EVRs, so its breadcrumb leads somewhere.
+   */
+  traineeAttendanceSignRoot: "/trainee-attendance/sign",
+  traineeAttendanceSign: "/trainee-attendance/sign/:reportId",
   unauthorized: "/unauthorized",
 } as const;
 
@@ -107,4 +118,9 @@ export const ROUTE_TITLES: Record<string, string> = {
   "/trainee-attendance/certification-summary": "Certification Summary",
   "/trainee-attendance/roster": "Roster",
   "/trainee-attendance/team-roster": "Team Roster",
+  "/trainee-attendance/team-violation-reports": "Team Violation Reports",
+  "/trainee-attendance/rule-settings": "Rule Settings",
+  "/trainee-attendance/my-evrs": "My EVRs",
+  // The sign page's crumb: /trainee-attendance/sign redirects to My EVRs.
+  "/trainee-attendance/sign": "My EVRs",
 };
