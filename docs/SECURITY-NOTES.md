@@ -565,6 +565,47 @@ import at a time (409), a 2,000-character Notes cap, a 1,000-issue cap on `Error
 
 ---
 
+## Plan 09 (EVR) residuals (final review and security audit, 2026-12-17)
+
+Trainee Attendance (`evr`). Fixed in the final fix wave:
+
+- **M1: a chosen head outside the trainee's reach** (ruling R37). Send refuses (409) a head who is neither
+  the default head nor someone whose own access reaches the trainee under `ScopePolicies.Evr`; the head
+  search marks them with `canBeHead = false`. Stand-in, open question (cc).
+- **M2: unbounded Cc parsing and request bodies** (ruling R38). Cc is refused above 50 raw entries before
+  any entry is read, de-duplicated with a case-insensitive set, each address at most 254 characters, and
+  parsed once in the validator. Every EVR POST and PUT carries `[RequestSizeLimit(1_000_000)]`
+  (`EvrReportsController.WriteRequestLimit`; a signature is at most 500 KB), on the PIP acknowledge
+  precedent; a test pins it on all 30 actions.
+- **L2: the subject saw their own unissued EVRs** (ruling R39). A caller who reaches others sees an EVR
+  about themselves only when Issued or Signed, without notes, override reason, cancel reason, Cc or
+  history, and never their own enrolment (`EvrSelfView`, one helper for every read).
+- **L3: a head signature could survive a concurrent void, revert or cancel** (ruling R40). Head sign and
+  void both update the report row, so its RowVersion makes the later save answer 409; Send also clears
+  any Head or Trainee signature not tied to an Active request, history row first.
+- **L4: Level 4 alert logs carried the exception.** They now log the exception type and SMTP status only.
+- **L5: detection run errors stored exception text** in `DetectionRuns.ErrorsJson`. They now store a
+  fixed message per enrolment (or per run); the detail goes to the server log.
+- **L6: the signing e-mail preheader carried the subject line** unencoded. It is now a constant.
+- **L8: override text goes on the memo without warning** (ruling R41). The Override dialog now says the
+  sanction override, policy basis override and reason print on the memo the trainee and head see.
+
+Accepted or deferred, pending Ralph (ruling R42):
+
+- **I1 (Info, accepted): the sign page answers 403 to a caller who reaches the EVR but is not its
+  signer.** "You are not the signer for this EVR." reveals nothing the caller cannot already see
+  through `evr.view`; a caller outside scope still gets 404.
+- **I2 (Info, accepted): rule sets are readable with `evr.view`.** They are policy data (levels,
+  thresholds, sanctions), the same for every trainee, with no personal data.
+- **L1 (Low, deferred, open question (cd), ISS-026): Cc accepts any external address.** Up to 10
+  well-formed addresses are accepted, inside or outside the company, and the Signed notice goes to the
+  same list. A domain allow-list is a decision first.
+- **L7 (Low, deferred, ISS-027): roster writes keep no history.** Trainee Attendance is the first in-app
+  writer of `app.EmployeeRosters`, which decides team reach in every module, and a change records no
+  before and after values. A history table is a schema change, so it needs its own plan.
+
+---
+
 ## Verified clean
 
 The same review checked these and found no issue. Recorded so the work is not

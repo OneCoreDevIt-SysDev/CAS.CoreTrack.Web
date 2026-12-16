@@ -297,6 +297,10 @@ BR-EVR-001 (access):
   (open question (bm)).
 - Given an Admin previewing an Agent, when they POST any write, then 409 "Preview is read-only" (ADR 0007).
 - Given `evr.settings` held by Admin only, when an OM creates a rule set or recomputes a summary, then 403.
+- Given a team lead who is also an enrolled trainee, when they list Violation Reports or Team Violation Reports,
+  then their own Draft Ready EVR is not listed, and its detail, memo and every write answer 404; their own Issued
+  EVR is listed and its detail shows no notes, override reason, cancel reason, Cc or history; their own
+  enrolment is not on the Tracker or the Certification Summary, and Trainee Detail for it answers 404 (ruling R39).
 
 BR-EVR-002 (state machine):
 
@@ -321,8 +325,12 @@ BR-EVR-002 (state machine):
 - Given an Approved EVR whose memo is not Generated, when `issue` is called, then 409 "Generate the memo
   before issuing this EVR."
 - Given a Draft Ready EVR and two `approve` calls at the same moment, then one answers 200 and the other 409
-  ("An EVR in status 'Approved' cannot be approved." or "This EVR was changed by someone else. Reload and try
-  again."), and the EVR has one Approver signature and one `EVR-` number.
+  ("An EVR in status 'Approved' cannot be approved.", or the concurrency message "This record was changed by
+  someone else at the same time, so your change was not saved. Reload it and try again.", or, when the
+  second Approver signature reaches `UQ_ReportSignatures_Report_Role` first, the unique-constraint message
+  "This change conflicts with one saved at the same time, so it was not saved. Reload and try again."), and
+  the EVR has one Approver signature and one `EVR-` number. Two Head or two Trainee signatures racing on one
+  EVR (a double click, two tabs) meet the same index and answer 409 "You have already signed this EVR."
 
 BR-EVR-003 (when an EVR is drafted):
 
@@ -393,6 +401,16 @@ BR-EVR-004 (number and signatures):
   request is Voided, the Head signature row is removed after an `evr.Histories` row records its signer, role
   "Head" and time, the Approver signature stays and the state is Not sent; the same recording applies to the
   Head, Trainee and Approver rows removed by a revert (BR-EVR-002).
+- Given an Issued EVR, when it is sent with a chosen head who is an Agent outside the trainee's reach, then 409
+  "Choose the trainee's default head or someone whose CoreTrack access covers this trainee (an Administrator,
+  Operations Manager, Business Process Manager, or a lead with the trainee on their Team Roster team)." and no
+  request or e-mail; with the default head or a team lead who has the trainee on their team, then 200 (R37).
+- Given a Cc list of 11 distinct addresses, or more than 50 entries, then 400 "Add at most 10 Cc addresses.";
+  an address over 254 characters, then 400 "A Cc address is limited to 254 characters."; the same address twice in
+  different case is kept once (R38).
+- Given a head signing while a void of the same request commits, then the later save answers 409 and no Head
+  signature is left; given a Head signature with no Active request, when the EVR is sent again, then the signature
+  is removed after a `SignatureRemoved` history row and the new head can sign (R40).
 
 BR-EVR-005 (Level 4 alert):
 
@@ -601,6 +619,26 @@ policy filters and counters of the old DTOs, and the scheduled trigger.
 - **Rule Settings carries the certification effect text over from the base version.** The New version dialog has no
   field for it (old dialog parity, ruling R36).
 - **A Failed detection run answers 200** with the run; the client reads `run.status` (ruling R26).
+- **A long detection run can outlast the IIS request timeout** (ISS-028). Out-of-process hosting cuts the browser
+  off after 120 seconds by default (502), but the run goes on, because it runs on `CancellationToken.None`. Check the
+  run history before running it again.
+- **A head signature and a void, revert or cancel cannot both be saved** (ruling R40). Head sign and void both
+  update the EVR row, so whichever saves second answers 409 with the concurrency message "This record was changed by
+  someone else at the same time, so your change was not saved. Reload it and try again." Send for signing also
+  removes any Head or Trainee signature left without an Active request (history action `SignatureRemoved`, reason
+  "Not tied to an active signing request") before it creates the new request.
+- **A chosen head must be in reach** (ruling R37 stand-in, open question (cc)). Send refuses with 409 a head who is
+  neither the trainee's default head nor someone whose own access reaches the trainee under `ScopePolicies.Evr`
+  (Admin, OM, BPM, or a DL, STL or TL with the trainee on their Team Roster team). The head search returns
+  `canBeHead` and greys the others out. The old portal let OPS pick any active employee. The check reads the head's
+  access types and Team Roster reach through `IEmployeeDirectory`, because `IRecordScope` answers for the caller only.
+- **A lead who is also a trainee sees only their own Issued and Signed EVRs** (ruling R39). Their own Draft Ready,
+  Approved and Cancelled EVRs are not in the Violation Reports, Team Violation Reports or Home lists and answer 404,
+  their visible own EVR has no notes, override reason, cancel reason, Cc or history, and their own enrolment is not
+  on the Tracker or the Certification Summary (Trainee Detail: 404). One helper applies it: `EvrSelfView`.
+- **A memo status save that loses a race still approves** (final review Minor 1). Approve and issue commit first;
+  if the memo status save that follows hits a concurrent change, it is discarded with a warning and the call
+  answers 200 (bulk approve counts it as approved). Regenerate memo still answers 409.
 
 ## Open questions
 
@@ -611,4 +649,5 @@ All are in `docs/BUSINESS-RULES.md`, "Open questions for Ralph": (f) `evr.note` 
 map screen; (br) the named head and team lead cancel; (bs) Home count; (bt) Agent reach and
 overlay; (bu) other spec and old-code differences; (bv) Team Roster instead of HRIS team; (bw) CWD numbers share
 the EVR- series; (bx) the migration's rule set v1 flag; (by) Signed notice without the memo; (bz) mail failure as 200 with a
-warning; (ca) "CoreTrack login"; (cb) Certification period-end filter on live trainees.
+warning; (ca) "CoreTrack login"; (cb) Certification period-end filter on live trainees; (cc) a chosen head in reach (R37);
+(cd) external Cc addresses.
