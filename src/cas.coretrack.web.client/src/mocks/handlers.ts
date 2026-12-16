@@ -18,6 +18,7 @@ import { ovrSetupHandlers } from "./ovrSetup";
 import { policyHandlers } from "./policies";
 import { fileManagerHandlers } from "./fileManager";
 import { sfr3Handlers } from "./sfr3";
+import { traineeAttendanceHandlers } from "./traineeAttendance";
 
 function ok<T>(data: T, message = ""): ApiResponse<T> {
   return { isSuccess: true, message, data };
@@ -88,4 +89,5 @@ export const handlers = [
   ...policyHandlers,
   ...fileManagerHandlers,
   ...sfr3Handlers,
+  ...traineeAttendanceHandlers,
 ];

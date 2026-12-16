@@ -51,6 +51,15 @@ export const ROUTES = {
   fileManager: "/file-manager",
   /** SFR3 Analytic Dashboard (Plan 08): one page, the tab in `?tab=`. The menu row already exists. */
   sfr3Analytics: "/sfr3-analytics",
+  /**
+   * Trainee Attendance (Plan 09). The menu rows already exist (App_Menus_And_Grants.sql). The group path and the bare
+   * `/trainee` segment redirect to the Tracker, so their breadcrumbs lead somewhere. The Trainee Detail path is fixed by
+   * ruling R21 (the Level 4 alert email links to it).
+   */
+  traineeAttendance: "/trainee-attendance",
+  traineeAttendanceTracker: "/trainee-attendance/tracker",
+  traineeAttendanceTraineeRoot: "/trainee-attendance/trainee",
+  traineeAttendanceTrainee: "/trainee-attendance/trainee/:enrolmentId",
   unauthorized: "/unauthorized",
 } as const;
 
@@ -83,4 +92,8 @@ export const ROUTE_TITLES: Record<string, string> = {
   "/policies/my-records": "Policy Documents",
   "/file-manager": "File Manager",
   "/sfr3-analytics": "SFR3 Analytic Dashboard",
+  "/trainee-attendance": "Trainee Attendance",
+  "/trainee-attendance/tracker": "Attendance Tracker",
+  // The Trainee Detail's crumb: /trainee-attendance/trainee redirects to the Tracker.
+  "/trainee-attendance/trainee": "Attendance Tracker",
 };

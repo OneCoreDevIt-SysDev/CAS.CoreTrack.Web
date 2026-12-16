@@ -1,4 +1,4 @@
-import { createBrowserRouter } from "react-router-dom";
+import { Navigate, createBrowserRouter } from "react-router-dom";
 import { DashboardLayout } from "@app/layouts/DashboardLayout";
 import HomePage from "@features/dashboard/pages/HomePage";
 import ComingSoonPage from "@app/pages/ComingSoonPage";
@@ -43,6 +43,8 @@ import OvrEditPage from "@features/violationReports/pages/OvrEditPage";
 import OvrEntryPage from "@features/violationReports/pages/OvrEntryPage";
 import OvrSettingsPage from "@features/violationReports/setup/pages/OvrSettingsPage";
 import Sfr3DashboardPage from "@features/sfr3/pages/Sfr3DashboardPage";
+import AttendanceTrackerPage from "@features/trainee-attendance/pages/AttendanceTrackerPage";
+import TraineeDetailPage from "@features/trainee-attendance/pages/TraineeDetailPage";
 import { HrModeShell } from "@shared/coretrack/components/HrModeShell";
 
 export const router = createBrowserRouter(
@@ -206,6 +208,18 @@ export const router = createBrowserRouter(
                 {
                   element: <PermissionGuard permission="sfr3.view" />,
                   children: [{ path: ROUTES.sfr3Analytics, element: <Sfr3DashboardPage /> }],
+                },
+                // Trainee Attendance (Plan 09). The Tracker and the Trainee Detail read with evr.view (EvrTraineesController
+                // GET / and GET /{id}); the writes inside check evr.enrol, evr.detect and evr.note. The server also scopes
+                // every row (ScopePolicies.Evr: 404 out of scope; an Agent gets an empty Tracker).
+                {
+                  element: <PermissionGuard permission="evr.view" />,
+                  children: [
+                    { path: ROUTES.traineeAttendance, element: <Navigate to={ROUTES.traineeAttendanceTracker} replace /> },
+                    { path: ROUTES.traineeAttendanceTraineeRoot, element: <Navigate to={ROUTES.traineeAttendanceTracker} replace /> },
+                    { path: ROUTES.traineeAttendanceTracker, element: <AttendanceTrackerPage /> },
+                    { path: ROUTES.traineeAttendanceTrainee, element: <TraineeDetailPage /> },
+                  ],
                 },
                 // Dev-only component showcase. `import.meta.env.DEV` is the literal `false` in a
                 // production build, so this branch and its lazy import are dropped from the bundle.

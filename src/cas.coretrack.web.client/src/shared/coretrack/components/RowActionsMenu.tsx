@@ -31,6 +31,12 @@ export interface RowAction extends RowActionRule {
   onSelect: () => void | Promise<unknown>;
   /** Ask first. Destructive actions always ask (BR-SIG-004); this only changes the wording. */
   confirm?: RowActionConfirm;
+  /**
+   * `onSelect` opens the action's own dialog, and that dialog is the confirmation (e.g. a required-reason dialog such
+   * as Remove from Tracker or Cancel EVR), so the menu's "Are you sure?" is skipped rather than asked twice. Only for
+   * a dialog that itself asks before anything changes (BR-SIG-004 still holds).
+   */
+  opensDialog?: boolean;
 }
 
 export interface RowActionsMenuProps {
@@ -75,7 +81,7 @@ export function RowActionsMenu({ label, actions, status, readOnly = false }: Row
   if (main.length === 0 && destructive.length === 0 && !open) return null;
 
   function choose(action: RowAction) {
-    if (action.destructive || action.confirm) {
+    if ((action.destructive || action.confirm) && !action.opensDialog) {
       setConfirming(action);
       setOpen(true);
       return;
