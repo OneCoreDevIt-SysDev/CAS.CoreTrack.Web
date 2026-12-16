@@ -88,6 +88,11 @@ container's own end-of-scope disposal — would dispose it a second time. Do not
 `IDisposable`/`IAsyncDisposable` to `IUnitOfWork`; let the container own that lifetime
 exclusively.
 
+`IUnitOfWork.DiscardChanges()` (`ChangeTracker.Clear()`) drops every pending change and detaches every loaded
+entity. Use it only for per-item isolation in a batch loop that saves item by item (EVR detection, one save per
+trainee), so a refused item's changes are not sent again with the next item; reload anything you still need after
+it. Never call it inside `ExecuteInTransactionAsync`.
+
 ## DataTable sortable and searchable column names live in the service's `DataTableOptions`, never in the request
 
 `DataTableRequest` (`Common/Models/DataTable.cs`) is client-supplied and every value on

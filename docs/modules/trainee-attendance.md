@@ -153,7 +153,7 @@ Active enrolment past its period end (derived, never stored).
 Detection is run on demand (`evr.detect`; trigger `Manual`; ruling R5). One run (BR-EVR-003):
 
 1. Validate: start on or before end (400 "The start date must be on or before the end date."); a rule set
-   must exist (422 "No rule set exists. Create a rule set before running detection."); only one run at a
+   must exist (409 "No rule set exists. Create a rule set before running detection."); only one run at a
    time (409 "A detection run is already in progress. Try again in a few minutes."; a run still `Running`
    after 2 hours is marked Failed). A manual run's end date later than the last settled day is clamped, not
    refused, and the run records the clamped end.
@@ -406,7 +406,7 @@ BR-EVR-006 (rule sets):
   yet effective, so the effective global set is used (ruling R12).
 - Given two effective sets, version 3 effective 2026-03-01 and version 2 effective 2026-05-01, then the later
   `EffectiveDate` wins (version 2); given equal `EffectiveDate`, the higher `Version` wins.
-- Given no effective mapped or global set on the start date, then 422 "No rule set is effective on {date}."
+- Given no effective mapped or global set on the start date, then 409 "No rule set is effective on {date}." (ruling R23)
 - There is no screen or endpoint for `evr.DepartmentRuleSetMap` in Plan 09; it is maintained as data.
 - Given a new version created with levels scored 100, 90, 80, none, then it is saved as `Version` = highest + 1
   and existing enrolments keep their rule set.
@@ -514,11 +514,11 @@ The old route is in the last column; ids are ids of the named entity (an enrolme
 | GET | `api/evr/team/{id}/memo` | `evr.team` | Memo of a team EVR | `EvrTeam/{id}/memo` |
 | POST | `api/evr/team/sign-many` | `evr.team` | Sign up to 10 as head | `EvrTeam/sign-many` |
 | POST | `api/evr/team/cancel-many` | `evr.team` | Cancel up to 10 Issued EVRs (reason) | `EvrTeam/cancel-many` |
-| POST | `api/evr/detection/run` | `evr.detect` | Run detection (range, department, team) | `EvrDetection/run` |
+| POST | `api/evr/detection/run` | `evr.detect` | Run detection (range, department, team). Always 200 with the run (ruling R26): the client branches on `run.status` (`Completed`, `CompletedWithErrors` with `errors`, `Failed`); 409 when a run is in progress or no rule set exists | `EvrDetection/run` |
 | GET | `api/evr/detection/runs`, `api/evr/detection/runs/{id}` | `evr.detect` | Recent runs, one run | `EvrDetection/runs` |
 | GET | `api/evr/rule-sets`, `api/evr/rule-sets/active` | `evr.view` | All versions, the one in effect today | `EvrRuleSet` |
 | POST | `api/evr/rule-sets` | `evr.settings` | New rule set version | `EvrRuleSet` |
-| GET | `api/evr/certifications`, `.../export`, `.../{enrolmentId}` | `evr.view` | Summary list, Excel export, one summary | `EvrCertification` |
+| GET | `api/evr/certifications`, `.../{enrolmentId}` | `evr.view` | Summary list, one summary (the old Excel export is deferred, ruling R24) | `EvrCertification` |
 | POST | `api/evr/certifications/{enrolmentId}/recompute` | `evr.settings` | Admin recompute (reason) | `.../recompute` |
 | GET | `api/evr/roster` | `evr.view` | Roster page (view-only list of operations employees) | `Roster` |
 | GET | `api/evr/roster-teams`, `.../{id}` | `evr.view` | Team Roster teams | `RosterTeams` |
