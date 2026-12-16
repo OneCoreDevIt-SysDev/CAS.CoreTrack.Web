@@ -18,6 +18,7 @@ import type {
   EvrReportNoteDto,
   EvrReportRowDto,
   EvrSigningPreviewDto,
+  OverrideEvrRequest,
   EvrSigningPreviewRequest,
   SendEvrForSigningRequest,
   SendManyEvrForSigningRequest,
@@ -137,6 +138,13 @@ export const evrApi = {
 
   /** POST /reports (evr.edit): Raise EVR, a manual Draft Ready with a DRAFT- code. 400 / 404 / 409. */
   createManual: (body: CreateManualEvrRequest) => request<EvrManualResultDto>({ url: reports, method: "POST", data: body }),
+
+  /**
+   * PUT /reports/{id}/override (evr.edit): set the sanction / policy basis override of a Draft Ready EVR, or clear all
+   * three when both overrides are empty. Resolves to the server message ("Override saved." / "Override cleared.").
+   */
+  override: (reportId: number, body: OverrideEvrRequest) =>
+    requestMessage({ url: `${reports}/${reportId}/override`, method: "PUT", data: body }),
 
   /** POST /reports/{id}/notes (evr.note): a note of at most 2,000 characters, on any status. */
   addNote: (reportId: number, body: AddEvrNoteRequest) =>

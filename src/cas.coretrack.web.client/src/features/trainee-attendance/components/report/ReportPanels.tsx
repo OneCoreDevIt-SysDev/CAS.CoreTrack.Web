@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { IconMessagePlus } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconMessagePlus } from "@tabler/icons-react";
 import { Button } from "@shared/components/ui/button";
 import { StatusBadge } from "@shared/coretrack/components/StatusBadge";
 import { Panel } from "@features/scorecards/components/RecordPanels";
@@ -20,10 +20,20 @@ const Empty = ({ children }: { children: ReactNode }) => (
   <p className="rounded-md border border-dashed py-6 text-center text-sm text-muted-foreground">{children}</p>
 );
 
-/** The EVR as recorded (old EvrDetailDialog's snapshot): sanction, basis, counters, score and the occurrence dates. */
-export function SnapshotPanel({ report: r }: { report: EvrReportDetailDto }) {
+/**
+ * The EVR as recorded (old EvrDetailDialog's snapshot): sanction, basis, counters, score and the occurrence dates.
+ * Override (ruling R34) sits here, beside the sanction and policy basis it changes; the caller decides when it shows.
+ */
+export function SnapshotPanel({ report: r, canOverride = false, onOverride }: {
+  report: EvrReportDetailDto; canOverride?: boolean; onOverride?: () => void;
+}) {
   return (
     <Panel title="Violation">
+      {canOverride && onOverride ? (
+        <Button type="button" variant="outline" size="sm" onClick={onOverride}>
+          <IconAdjustmentsHorizontal aria-hidden />Override
+        </Button>
+      ) : null}
       <dl className="space-y-2.5">
         <Row label="Sanction">{r.sanctionOverride ? `${r.sanctionOverride} (override of ${r.sanctionName})` : r.sanctionName}</Row>
         <Row label="Policy basis">{r.policyBasisOverride || r.policyBasis}</Row>

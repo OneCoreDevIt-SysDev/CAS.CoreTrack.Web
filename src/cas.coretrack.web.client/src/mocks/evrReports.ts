@@ -1,7 +1,8 @@
 import { HttpResponse, delay, http } from "msw";
 import type {
   AddEvrNoteRequest, ApproveEvrRequest, ApproveManyEvrRequest, CreateManualEvrRequest, EvrBulkResultDto, EvrReasonRequest,
-  EvrReportDetailDto, EvrSigningPreviewDto, EvrSigningPreviewRequest, SendEvrForSigningRequest, SendManyEvrForSigningRequest,
+  EvrReportDetailDto, EvrSigningPreviewDto, EvrSigningPreviewRequest, OverrideEvrRequest, SendEvrForSigningRequest,
+  SendManyEvrForSigningRequest,
 } from "@features/trainee-attendance/types";
 import { mockUser } from "./fixtures";
 import { PDF } from "./scorecards";
@@ -308,6 +309,35 @@ export const evrReportHandlers = [
     const denied = refused(request, "evr.view");
     if (denied) return denied;
     return single(() => ok(find(request, Number(params.id))));
+  }),
+
+  // EvrReportService.OverrideAsync: Draft Ready only (409), both overrides empty clears all three, else a reason (400).
+  http.put(`${base}/:id/override`, async ({ request, params }) => {
+    const denied = refused(request, "evr.edit");
+    if (denied) return denied;
+    const body = (await request.json()) as OverrideEvrRequest;
+    const clean = (value?: string | null) => value?.trim() || null;
+    const sanction = clean(body.sanctionOverride);
+    const basis = clean(body.policyBasisOverride);
+    const reason = clean(body.reason);
+    if ((sanction?.length ?? 0) > 200 || (basis?.length ?? 0) > 1000 || (reason?.length ?? 0) > 1000) {
+      return invalid({ override: ["An override value is too long."] });
+    }
+    return single(() => {
+      const r = find(request, Number(params.id));
+      if (flag("evrRace", "1") || r.status !== "Draft Ready") throw conflict("Only a Draft Ready EVR can be overridden.");
+      if (!sanction && !basis) {
+        Object.assign(r, { sanctionOverride: null, policyBasisOverride: null, overrideReason: null, effectiveSanction: r.sanctionName });
+        history(r, "OverrideCleared");
+        return "Override cleared.";
+      }
+      if (!reason) return invalid({ reason: ["A reason is required for an override."] });
+      Object.assign(r, {
+        sanctionOverride: sanction, policyBasisOverride: basis, overrideReason: reason, effectiveSanction: sanction ?? r.sanctionName,
+      });
+      history(r, "Overridden", { sanctionOverride: sanction, policyBasisOverride: basis, reason });
+      return "Override saved.";
+    });
   }),
 
   http.post(`${base}/:id/notes`, async ({ request, params }) => {

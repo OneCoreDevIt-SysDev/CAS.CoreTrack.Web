@@ -40,6 +40,7 @@ export interface ReportAbilities {
   issue: boolean;
   revert: boolean;
   cancel: boolean;
+  override: boolean;
   openMemo: boolean;
   regenerateMemo: boolean;
   send: boolean;
@@ -71,6 +72,8 @@ export function reportAbilities(row: ReportState, grants: ReportGrants): ReportA
     revert: grants.approve && (s === "Approved" || s === "Issued"),
     // BR-EVR-002 / BR-EVR-008: any state but Cancelled moves to Cancelled; nothing is deleted.
     cancel: grants.approve && live,
+    // Ruling R34: override (sanction / policy basis) on a Draft Ready EVR, evr.edit; the server 409s any other status.
+    override: grants.edit && s === "Draft Ready",
     // Ruling R6: rendered on demand for every state but Cancelled (a draft is watermarked).
     openMemo: live,
     regenerateMemo: grants.edit && live,

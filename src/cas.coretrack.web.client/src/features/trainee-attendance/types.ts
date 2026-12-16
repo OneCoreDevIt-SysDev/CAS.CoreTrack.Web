@@ -522,6 +522,13 @@ export interface AddEvrNoteRequest {
   note: string;
 }
 
+/** `OverrideEvrRequest`: both overrides empty clears all three; otherwise the reason is required. */
+export interface OverrideEvrRequest {
+  sanctionOverride?: string | null;
+  policyBasisOverride?: string | null;
+  reason?: string | null;
+}
+
 /** `ApproveEvrRequest`: the Approver signature, a PNG data URL. */
 export interface ApproveEvrRequest {
   signature: string;

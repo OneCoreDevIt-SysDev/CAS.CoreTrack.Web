@@ -33,6 +33,7 @@ import type {
   EvrTrackerFilter,
   ExcludeEvrTraineeRequest,
   ExtendEvrTraineeRequest,
+  OverrideEvrRequest,
   RunEvrDetectionRequest,
 } from "@features/trainee-attendance/types";
 
@@ -185,6 +186,10 @@ export const useCreateManualEvr = () =>
 
 export const useAddEvrNote = () =>
   useEvrMutation<{ id: number; body: AddEvrNoteRequest }, EvrReportNoteDto>(({ id, body }) => evrApi.addNote(id, body));
+
+/** Override (or clear the override of) a Draft Ready EVR; resolves to the server's message. */
+export const useOverrideEvr = () =>
+  useEvrMutation<{ id: number; body: OverrideEvrRequest }, string>(({ id, body }) => evrApi.override(id, body));
 
 /** The reason moves (revert, cancel, void, mark reviewed); each resolves to the server's message. */
 export const useEvrReasonMove = (move: (id: number, body: EvrReasonRequest) => Promise<string>) =>

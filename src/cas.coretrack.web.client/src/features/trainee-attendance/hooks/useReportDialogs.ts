@@ -11,6 +11,7 @@ export type ReportDialog =
   | { kind: "send"; rows: EvrReportRowDto[] }
   | { kind: ReasonKind; row: EvrReportRowDto }
   | { kind: "note"; row: EvrReportRowDto }
+  | { kind: "override"; row: EvrReportRowDto }
   | { kind: "results"; title: string; outcomes: EvrOutcome[] };
 
 /**

@@ -26,7 +26,7 @@ function ReportDetail({ report }: { report: EvrReportDetailDto }) {
         report={report} can={page.can} actions={page.actions}
         onOpenMemo={page.openMemo} onRegenerateMemo={page.regenerateMemo}
       >
-        <SnapshotPanel report={report} />
+        <SnapshotPanel report={report} canOverride={page.can.override} onOverride={page.override} />
         <SigningPanel report={report} />
         <NotesPanel report={report} canAdd={page.canAddNote} onAdd={page.addNote} />
         <HistoryPanel report={report} />

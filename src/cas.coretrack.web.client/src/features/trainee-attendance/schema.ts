@@ -102,6 +102,10 @@ export const EVR_REPORT_LIMITS = {
   justification: 1000,
   /** `EvrReportMessages.MaxSanctionLength`. */
   sanction: 200,
+  /** `EvrReportMessages.MaxPolicyBasisLength`. */
+  policyBasis: 1000,
+  /** `EvrReportMessages.MaxOverrideReasonLength`. */
+  overrideReason: 1000,
   /** `EvrCcEmails.Max`. */
   cc: 10,
 } as const;
@@ -113,6 +117,9 @@ export const EVR_REPORT_MESSAGES = {
   justificationRequired: "A justification is required for a manual EVR.",
   justificationTooLong: `The justification is limited to ${EVR_REPORT_LIMITS.justification} characters.`,
   sanctionTooLong: `The sanction is limited to ${EVR_REPORT_LIMITS.sanction} characters.`,
+  policyBasisTooLong: `The policy basis is limited to ${EVR_REPORT_LIMITS.policyBasis} characters.`,
+  overrideReasonTooLong: `The reason is limited to ${EVR_REPORT_LIMITS.overrideReason} characters.`,
+  overrideReasonRequired: "A reason is required for an override.",
   ccInvalid: (email: string) => `'${email}' is not a valid email address.`,
   ccTooMany: `Add at most ${EVR_REPORT_LIMITS.cc} Cc addresses.`,
 } as const;
@@ -123,6 +130,28 @@ export const evrNoteSchema = yup.object({
 });
 
 export type EvrNoteValues = yup.InferType<typeof evrNoteSchema>;
+
+const filled = (value: string | undefined) => Boolean(value?.trim());
+
+/**
+ * `OverrideEvrRequestValidator` + `EvrReportService.OverrideAsync`: each value within its limit; both overrides empty
+ * clears the override (no reason needed), otherwise a reason is required.
+ */
+export const evrOverrideSchema = yup.object({
+  sanctionOverride: yup.string().defined().trim().max(EVR_REPORT_LIMITS.sanction, EVR_REPORT_MESSAGES.sanctionTooLong),
+  policyBasisOverride: yup.string().defined().trim().max(EVR_REPORT_LIMITS.policyBasis, EVR_REPORT_MESSAGES.policyBasisTooLong),
+  reason: yup
+    .string()
+    .defined()
+    .trim()
+    .max(EVR_REPORT_LIMITS.overrideReason, EVR_REPORT_MESSAGES.overrideReasonTooLong)
+    .test("reason-required", EVR_REPORT_MESSAGES.overrideReasonRequired, function check(value) {
+      const { sanctionOverride, policyBasisOverride } = this.parent as { sanctionOverride?: string; policyBasisOverride?: string };
+      return !(filled(sanctionOverride) || filled(policyBasisOverride)) || filled(value);
+    }),
+});
+
+export type EvrOverrideValues = yup.InferType<typeof evrOverrideSchema>;
 
 /** `CreateManualEvrRequestValidator` (the enrolment comes from the Trainee Detail, not the form). */
 export const manualEvrSchema = yup.object({
