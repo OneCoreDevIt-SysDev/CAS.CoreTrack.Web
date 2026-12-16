@@ -56,6 +56,9 @@ internal sealed class EvrSignActions(
 		if (EvrSigningRules.HeadSignBlocker(report.Snapshot(), me) is { } block) throw block.ToException();
 
 		var active = report.ActiveRequest()!;
+		// R40 (SEC L3): the signature also updates the EVR row, so a void, revert or cancel committed since this read
+		// makes the save 409 and no head signature outlives its request.
+		_flow.Touch(report);
 		report.Signatures.Add(await NewSignatureAsync(report, active, EvrSignatureRole.Head, me, signature, null, ct));
 		await _flow.HistoryAsync(report, EvrReportActions.HeadSigned, new { signingRequestId = active.SigningRequestId }, me, ct);
 		await SaveSignatureAsync(ct);
@@ -288,7 +291,8 @@ public sealed class EvrTeamService(
 		if (!await currentUser.ReachesOthersAsync(ct)) return ApiResponses.Ok(new List<EvrTeamReportDto>());
 		var me = await currentUser.GetEmployeeIdAsync(ct) ?? 0;
 		var query = await scope.ApplyAsync(uow.Repository<EvrReport>().Query(), ScopePolicies.Evr, r => r.EmployeeId, ct);
-		query = query.WithStatus(status);
+		// R39: an EVR about the caller only once Issued or Signed.
+		query = query.ShownTo(me).WithStatus(status);
 		var reports = await executor.ToListAsync(query.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.ReportId), ct);
 		await EvrReportAccess.AttachSigningAsync(uow, executor, reports, ct);
 		var employeeIds = reports.Select(r => r.EmployeeId).Distinct().ToList();
@@ -354,7 +358,7 @@ public sealed class EvrTeamService(
 		var result = await EvrReportAccess.BulkAsync(uow, logger, ids, "cancelled", async id =>
 		{
 			// Scope first (404), then the team page's own rule: Issued EVRs only.
-			var report = await flow.EditableAsync(scope, id, ct);
+			var report = await flow.EditableAsync(currentUser, scope, id, ct);
 			var actor = await currentUser.ActorAsync(ct);
 			if (report.Status == EvrReportStatus.Cancelled) throw new ConflictException(EvrReportMessages.AlreadyCancelled);
 			if (report.Status != EvrReportStatus.Issued) throw new ConflictException(EvrReportMessages.TeamCancelIssuedOnly);

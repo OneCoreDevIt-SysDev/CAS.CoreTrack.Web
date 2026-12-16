@@ -46,9 +46,8 @@ public sealed class EvrRecentSource(IRecordScope scope, IQueryExecutor executor,
 		if (take <= 0) return [];
 		var me = await currentUser.GetEmployeeIdAsync(ct) ?? 0;
 
-		// R30a: about me only when Issued or Signed; everything else as the record scope allows.
-		var query = unitOfWork.Repository<EvrReport>().Query().Where(r =>
-			r.EmployeeId != me || r.Status == EvrReportStatus.Issued || r.Status == EvrReportStatus.Signed);
+		// R30a / R39: about me only when Issued or Signed (the shared EvrSelfView rule); everything else as the record scope allows.
+		var query = unitOfWork.Repository<EvrReport>().Query().ShownTo(me);
 		var scoped = await scope.ApplyAsync(query, ScopePolicies.Evr, r => r.EmployeeId, ct);
 		var ordered = scoped.Select(Project()).OrderByDescending(r => r.At).ThenByDescending(r => r.RecordId);
 		return await executor.ToListAsync(ordered.Take(take), ct);

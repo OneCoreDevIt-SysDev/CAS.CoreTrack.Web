@@ -36,7 +36,9 @@ public sealed class EvrTraineeService(
 	{
 		if (!await currentUser.ReachesOthersAsync(ct)) return ApiResponses.Ok(new EvrTrackerDto([], Tiles([])));
 
-		var query = await scope.ApplyAsync(uow.Repository<EvrEnrolment>().Query(), ScopePolicies.Evr, e => e.EmployeeId, ct);
+		// R39: a caller who reaches others never sees their own enrolment here.
+		var query = await scope.ApplyAsync(uow.Repository<EvrEnrolment>().Query().NotAbout(await currentUser.GetEmployeeIdAsync(ct)),
+			ScopePolicies.Evr, e => e.EmployeeId, ct);
 		if (filter.StartFrom is { } from) query = query.Where(e => e.WindowStart >= from);
 		if (filter.StartTo is { } to) query = query.Where(e => e.WindowStart <= to);
 		if (filter.DepartmentId is { } dept)
@@ -332,14 +334,18 @@ public sealed class EvrTraineeService(
 
 	// ---- Helpers -----------------------------------------------------------------------------------------------------
 
-	/// <summary>A trainee the caller may read (404 otherwise, ADR 0006). An Agent never reaches a Trainee Detail.</summary>
+	/// <summary>
+	/// A trainee the caller may read (404 otherwise, ADR 0006). An Agent never reaches a Trainee Detail, and (R39) nobody
+	/// reaches their own.
+	/// </summary>
 	private async Task<EvrEnrolment> VisibleAsync(int enrolmentId, CancellationToken ct)
 	{
 		var reference = EvrAccess.Ref(enrolmentId);
 		if (!await currentUser.ReachesOthersAsync(ct)) throw reference.NotFound();
 		var enrolment = await executor.FirstOrDefaultAsync(uow.Repository<EvrEnrolment>().Query().Where(e => e.EnrolmentId == enrolmentId), ct);
 		await scope.EnsureCanViewAsync(ScopePolicies.Evr, reference, enrolment?.AsScoped(), ct);
-		return enrolment!;
+		if (enrolment.IsHiddenFrom(await currentUser.GetEmployeeIdAsync(ct))) throw reference.NotFound();
+		return enrolment;
 	}
 
 	/// <summary>A tracked trainee the caller may change: 404 out of scope, 409 about themselves or read-only (HR).</summary>

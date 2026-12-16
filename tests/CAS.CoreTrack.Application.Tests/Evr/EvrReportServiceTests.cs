@@ -384,7 +384,9 @@ public sealed class EvrReportServiceTests : IDisposable
 		var other = _db.Enrolment(OtherTeamTrainee);
 		var request = (int id) => new CreateManualEvrRequest { EnrolmentId = id, Level = 1, Justification = "x" };
 
-		await Assert.ThrowsAnyAsync<Exception>(() => As(TlA, s => s.CreateManualAsync(request(mine))));
+		// In scope, but a TL holds no create type (BR-EVR-001: manual EVRs are Admin, OM and BPM only): 409.
+		var refused = await Assert.ThrowsAsync<ConflictException>(() => As(TlA, s => s.CreateManualAsync(request(mine))));
+		Assert.Equal("Your access does not allow creating a record about this employee.", refused.Message);
 		await Assert.ThrowsAsync<NotFoundException>(() => As(TlA, s => s.CreateManualAsync(request(other))));
 		Assert.Equal(0, _db.Count("Reports"));
 	}
@@ -463,8 +465,114 @@ public sealed class EvrReportServiceTests : IDisposable
 	{
 		var tlOwn = _db.Report(TlA, EvrReportStatus.Issued);
 
-		await Assert.ThrowsAnyAsync<Exception>(() => As(TlA, s => s.AddNoteAsync(tlOwn, new AddEvrNoteRequest { Note = "x" })));
+		// Visible (their own Issued EVR, R39) but about themselves (BR-ACC-004): 409.
+		var refused = await Assert.ThrowsAsync<ConflictException>(() => As(TlA, s => s.AddNoteAsync(tlOwn, new AddEvrNoteRequest { Note = "x" })));
+		Assert.Equal("You cannot edit a record about yourself.", refused.Message);
 		Assert.Equal(0, _db.Count("ReportNotes"));
+	}
+
+	// ---- R39 (SEC L2): the subject's own EVR on the OPS pages --------------------------------------------------------
+
+	[Fact]
+	public async Task BR_EVR_001_R39_ALeadsOwnUnissuedEvr_IsHidden_FromTheListDetailMemoAndWrites()
+	{
+		var draft = _db.Report(TlA, EvrReportStatus.DraftReady);
+		var approved = _db.Report(TlA, EvrReportStatus.Approved);
+		var issued = _db.Report(TlA, EvrReportStatus.Issued);
+		var team = _db.Report(Trainee, EvrReportStatus.DraftReady);
+
+		var listed = (await As(TlA, s => s.ListAsync(new EvrReportFilter { Status = "All" }))).Data!.Select(r => r.ReportId).Order();
+
+		Assert.Equal([issued, team], listed);
+		foreach (var hidden in new[] { draft, approved })
+		{
+			await Assert.ThrowsAsync<NotFoundException>(() => As(TlA, s => s.GetAsync(hidden)));
+			await Assert.ThrowsAsync<NotFoundException>(() => As(TlA, s => s.GetMemoAsync(hidden)));
+			// A write answers as a missing EVR too: a 409 would confirm the hidden EVR exists (ADR 0006).
+			await Assert.ThrowsAsync<NotFoundException>(() => As(TlA, s => s.AddNoteAsync(hidden, new AddEvrNoteRequest { Note = "x" })));
+		}
+		// Admin still sees all of it.
+		Assert.Equal(4, (await As(Admin, s => s.ListAsync(new EvrReportFilter { Status = "All" }))).Data!.Count);
+	}
+
+	[Fact]
+	public async Task BR_EVR_001_R39_ALeadsOwnIssuedEvr_ShowsWithoutNotesOverrideReasonCcOrHistory()
+	{
+		var issued = _db.Report(TlA, EvrReportStatus.Issued);
+		await As(Admin, s => s.AddNoteAsync(issued, new AddEvrNoteRequest { Note = "Internal" }));
+		var request = _db.Request(issued, Admin);
+		_db.Db.Exec($"UPDATE evr.SigningRequests SET CcEmails = 'hr@corp.test' WHERE SigningRequestId = {request}");
+		_db.Db.Exec($"UPDATE evr.Reports SET SanctionOverride = 'Written Warning', OverrideReason = 'Internal reason' WHERE ReportId = {issued}");
+
+		var detail = (await As(TlA, s => s.GetAsync(issued))).Data!;
+		var row = (await As(TlA, s => s.ListAsync(new EvrReportFilter()))).Data!.Single(r => r.ReportId == issued);
+
+		Assert.Empty(detail.Notes);
+		Assert.Empty(detail.History);
+		Assert.Null(detail.OverrideReason);
+		Assert.Null(row.OverrideReason);
+		Assert.Empty(Assert.Single(detail.SigningRequests).CcEmails);
+		// What the memo prints stays: the effective sanction.
+		Assert.Equal("Written Warning", detail.EffectiveSanction);
+		// Admin reads the same EVR in full.
+		var full = (await As(Admin, s => s.GetAsync(issued))).Data!;
+		Assert.Equal(("Internal reason", 1), (full.OverrideReason, full.Notes.Count));
+		Assert.Equal(["hr@corp.test"], full.SigningRequests.Single().CcEmails);
+		Assert.NotEmpty(full.History);
+	}
+
+	[Fact]
+	public async Task BR_EVR_001_R39_ALeadsOwnUnissuedEvr_IsNotOnTheirTeamList()
+	{
+		var draft = _db.Report(TlA, EvrReportStatus.DraftReady);
+		var issued = _db.Report(TlA, EvrReportStatus.Issued);
+		var team = _db.Report(Trainee, EvrReportStatus.Issued);
+
+		var rows = await _db.As<IEvrTeamService, List<EvrTeamReportDto>>(TlA, async s => (await s.ListAsync("All")).Data!);
+
+		Assert.Equal([issued, team], rows.Select(r => r.ReportId).Order());
+		await Assert.ThrowsAsync<NotFoundException>(() => _db.As<IEvrTeamService, EvrMemoFile>(TlA, s => s.GetMemoAsync(draft)));
+	}
+
+	// ---- Final review Minor 1: the memo-status save after a committed approve or issue -------------------------------
+
+	/// <summary>Lets the next save (the approve) commit, then moves the EVR's rowversion before the one after (the memo status).</summary>
+	private void RaceTheMemoStatusSave(int reportId) =>
+		_db.Db.BeforeNextSave = () =>
+		{
+			_db.Db.BeforeNextSave = () =>
+			{
+				_db.Db.Exec($"UPDATE evr.Reports SET RowVersion = randomblob(8) WHERE ReportId = {reportId}");
+				return Task.CompletedTask;
+			};
+			return Task.CompletedTask;
+		};
+
+	[Fact]
+	public async Task BR_EVR_002_Approve_WhenTheMemoStatusSaveLosesARace_Is200WithTheWarning()
+	{
+		var id = _db.Report(Trainee, EvrReportStatus.DraftReady);
+		RaceTheMemoStatusSave(id);
+
+		var response = await As(Admin, s => s.ApproveAsync(id, Approve));
+
+		Assert.True(response.IsSuccess);
+		Assert.Contains("memo could not be generated", response.Message);
+		Assert.Equal(EvrReportStatus.Approved, _db.Status(id));
+		Assert.Equal(1, Histories(id, EvrReportActions.Approved));
+	}
+
+	[Fact]
+	public async Task BR_EVR_002_ApproveMany_WhenTheMemoStatusSaveLosesARace_CountsItApproved_WithTheWarning()
+	{
+		var id = _db.Report(Trainee, EvrReportStatus.DraftReady);
+		RaceTheMemoStatusSave(id);
+
+		var result = (await As(Admin, s => s.ApproveManyAsync(new ApproveManyEvrRequest { Ids = [id], Signature = EvrReportKit.Signature }))).Data!;
+
+		Assert.Equal((1, 0), (result.DoneCount, result.FailedCount));
+		Assert.Contains("memo could not be generated", Assert.Single(result.Warnings).Message);
+		Assert.Equal(EvrReportStatus.Approved, _db.Status(id));
 	}
 
 	[Fact]

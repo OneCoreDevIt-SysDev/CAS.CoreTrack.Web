@@ -67,6 +67,28 @@ public sealed class EvrTraineeServiceTests : IDisposable
 		await Assert.ThrowsAsync<NotFoundException>(() => As(agent, s => s.GetDetailAsync(enrolment)));
 	}
 
+	// R39 (SEC L2): a caller who reaches others does not see their own enrolment on the Tracker, Trainee Detail or
+	// Certification Summary; their own EVRs reach them through My EVRs and the sign page once Issued.
+	[Fact]
+	public async Task BR_EVR_001_R39_ALeadDoesNotSeeTheirOwnEnrolment()
+	{
+		await DetectedAsync();
+		var own = _db.Enrolment(TlA);
+
+		var tracker = (await As(TlA, s => s.GetTrackerAsync(new EvrTrackerFilter { Status = EvrTrackerStatus.All }))).Data!.Rows;
+		var certification = await _db.As<IEvrCertificationService, List<EvrCertificationRowDto>>(TlA, async s => (await s.ListAsync(new EvrCertificationFilter())).Data!);
+
+		Assert.Equal([Trainee, Trainee2], tracker.Select(r => r.EmployeeId).Order());
+		Assert.DoesNotContain(certification, r => r.EmployeeId == TlA);
+		await Assert.ThrowsAsync<NotFoundException>(() => As(TlA, s => s.GetDetailAsync(own)));
+		await Assert.ThrowsAsync<NotFoundException>(() => As(TlA, s => s.GetDaysAsync(own)));
+		await Assert.ThrowsAsync<NotFoundException>(() =>
+			_db.As<IEvrCertificationService, EvrCertificationDetailDto>(TlA, async s => (await s.GetAsync(own)).Data!));
+		// Admin sees the lead's enrolment as any other.
+		Assert.Contains((await As(Admin, s => s.GetTrackerAsync(new EvrTrackerFilter { Status = EvrTrackerStatus.All }))).Data!.Rows, r => r.EmployeeId == TlA);
+		Assert.NotNull((await As(Admin, s => s.GetDetailAsync(own))).Data);
+	}
+
 	[Fact]
 	public async Task BR_EVR_001_TeamLeadOutsideTheTeam_Gets404()
 	{

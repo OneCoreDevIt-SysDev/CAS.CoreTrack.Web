@@ -23,6 +23,7 @@ public sealed class EvrSigningRequestService(
 	IEmailSender email,
 	IEmailTemplate emailTemplate,
 	IEmailLinks links,
+	IEmployeeDirectory directory,
 	ILogger<EvrSigningRequestService> logger) : IEvrSigningRequestService
 {
 	public const string NoEmployeeMessage = "This EVR's employee was not found in HRIS, so it cannot be sent for signing.";
@@ -99,8 +100,14 @@ public sealed class EvrSigningRequestService(
 			.Take(MaxCandidates), ct);
 		var logins = await EvrSigners.LoginsAsync(uow, executor, people.Select(p => p.EmployeeId).ToList(), ct);
 		var rosterLead = await EvrSigners.DefaultHeadAsync(uow, executor, traineeId, null, ct);
+		// R37: mark whom a send would accept (at most MaxCandidates lookups, memoised by the directory per request).
+		var defaultHead = rosterLead ?? trainee?.ImmediateSuperiorId;
+		var mayBeHead = new HashSet<int>();
+		foreach (var p in people)
+			if (await EvrHeadReach.MayBeHeadAsync(directory, p.EmployeeId, defaultHead, traineeId, ct)) mayBeHead.Add(p.EmployeeId);
 		return ApiResponses.Ok(people.Select(p => new EvrHeadCandidateDto
 		{
+			CanBeHead = mayBeHead.Contains(p.EmployeeId),
 			EmployeeId = p.EmployeeId,
 			Name = EvrPeople.NameOf(p, p.EmployeeId),
 			Eid = p.Eid,
@@ -115,7 +122,7 @@ public sealed class EvrSigningRequestService(
 
 	public async Task<ApiResponse> ResendAsync(int reportId, CancellationToken ct = default)
 	{
-		var report = await _flow.EditableAsync(scope, reportId, ct);
+		var report = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 		var actor = await currentUser.ActorAsync(ct);
 		var (role, block) = EvrSigningRules.ResendTarget(report.Snapshot());
 		if (block is not null) throw block.ToException();
@@ -149,7 +156,7 @@ public sealed class EvrSigningRequestService(
 	public async Task<ApiResponse> VoidAsync(int reportId, EvrReasonRequest request, CancellationToken ct = default)
 	{
 		var reason = EvrReportAccess.RequireReason(request.Reason);
-		var report = await _flow.EditableAsync(scope, reportId, ct);
+		var report = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 		var actor = await currentUser.ActorAsync(ct);
 		if (EvrSigningRules.VoidBlocker(report.Snapshot()) is { } block) throw block.ToException();
 		await _flow.VoidActiveAsync(report, actor, reason, ct);
@@ -172,23 +179,29 @@ public sealed class EvrSigningRequestService(
 	{
 		var trainee = await EvrPeople.EmployeeAsync(uow, executor, report.EmployeeId, ct);
 		if (trainee is null) return new Target(null, null, null, null, NoEmployeeMessage);
-		var headId = chosenHeadId ?? await EvrSigners.DefaultHeadAsync(uow, executor, report.EmployeeId, trainee.ImmediateSuperiorId, ct);
+		var defaultHeadId = await EvrSigners.DefaultHeadAsync(uow, executor, report.EmployeeId, trainee.ImmediateSuperiorId, ct);
+		var headId = chosenHeadId ?? defaultHeadId;
 		var head = headId is { } h ? await EvrPeople.EmployeeAsync(uow, executor, h, ct) : null;
 		var logins = await EvrSigners.LoginsAsync(uow, executor, headId is { } x ? [report.EmployeeId, x] : [report.EmployeeId], ct);
 		var headEmail = EvrSigners.EmailOf(head?.CompanyEmail, headId is { } y ? logins.GetValueOrDefault(y) : null);
 		var blocker = EvrSigningRules.SendPrecheck(new SendCandidate(
 			report.EmployeeId, headId, head?.IsActive == true, headEmail, headId is { } z && logins.ContainsKey(z),
 			EvrSigners.EmailOf(trainee.CompanyEmail, logins.GetValueOrDefault(report.EmployeeId)), logins.ContainsKey(report.EmployeeId)));
+		// R37 (SEC M1): a chosen head other than the default must reach the trainee under ScopePolicies.Evr.
+		if (blocker is null && chosenHeadId is { } chosen && !await EvrHeadReach.MayBeHeadAsync(directory, chosen, defaultHeadId, report.EmployeeId, ct))
+			blocker = EvrSigningRules.HeadOutOfReachMessage;
 		return new Target(trainee, headId, head is null ? null : EvrPeople.NameOf(head, headId!.Value), headEmail, blocker);
 	}
 
 	private async Task<(EvrReport Report, string? Warning)> SendOneAsync(int reportId, int? chosenHeadId, IReadOnlyCollection<string> cc, CancellationToken ct)
 	{
-		var report = await _flow.EditableAsync(scope, reportId, ct);
+		var report = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 		var actor = await currentUser.ActorAsync(ct);
 		if (EvrSigningRules.SendBlocker(report.Status, report.HasActiveRequest()) is { } block) throw block.ToException();
 		var target = await TargetAsync(report, chosenHeadId, ct);
 		if (target.Blocker is not null) throw new ConflictException(target.Blocker);
+		// R40 (SEC L3) self-heal: no Active request here (SendBlocker), so any head or trainee signature left is an orphan.
+		await _flow.RemoveOrphanSignaturesAsync(report, actor, ct);
 
 		var now = clock.Now;
 		var request = new EvrSigningRequest

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using CAS.CoreTrack.Application.Common.Access;
 using CAS.CoreTrack.Application.Common.Documents;
 using CAS.CoreTrack.Application.Common.Interfaces;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.App;
@@ -20,6 +21,12 @@ public static class EvrSigningEmail
 
 	/// <summary>The Violation Reports page (frontend route).</summary>
 	public const string ReportsPath = "/trainee-attendance/violation-reports";
+
+	/// <summary>
+	/// R41 (SEC L6): the hidden preview text of every EVR signing e-mail. A constant: the layout inserts the preheader
+	/// unencoded, and the subject carries HRIS text (the trainee's name).
+	/// </summary>
+	public const string Preheader = "An Employee Violation Report in CoreTrack needs your attention.";
 
 	public static string? Url(string? appUrl, string path) =>
 		string.IsNullOrWhiteSpace(appUrl) ? null : $"{appUrl.Trim().TrimEnd('/')}{path}";
@@ -95,6 +102,48 @@ internal static class EvrSigners
 		!string.IsNullOrWhiteSpace(companyEmail) ? companyEmail.Trim() : string.IsNullOrWhiteSpace(loginEmail) ? null : loginEmail.Trim();
 }
 
+/// <summary>
+/// Ruling R37 (SEC M1; open question (cc)): who may be named head on a send. The default head always may; anyone else
+/// only when their own access reaches the trainee under <see cref="ScopePolicies.Evr"/>, so naming a head never opens an
+/// EVR to someone outside the module's reach (the head reads it on the sign page, and keeps reading it once Completed).
+/// <para>
+/// <see cref="IRecordScope"/> answers for the CALLER only, so this evaluates the HEAD's reach from the same two sources
+/// the record scope uses: the head's access types (<see cref="IEmployeeDirectory.GetAsync"/>, active grants of active
+/// types) read through <see cref="ScopePolicies.Evr"/>, and their Team Roster reach
+/// (<see cref="IEmployeeDirectory.TeamMemberIdsAsync"/>, effective lead). Today that means: ADMIN, OM or BPM (reach All),
+/// or DL, STL or TL with the trainee on their Team Roster team. Read-only types (HR) never qualify: a head signs.
+/// </para>
+/// </summary>
+internal static class EvrHeadReach
+{
+	public static async Task<bool> ReachesAsync(IEmployeeDirectory directory, int headId, int traineeId, CancellationToken ct)
+	{
+		if (headId == traineeId) return false;
+		var head = await directory.GetAsync(headId, ct);
+		if (head is null || !head.IsActive) return false;
+		var policy = ScopePolicies.Evr;
+		foreach (var code in head.AccessTypeCodes.Where(c => !policy.ReadOnlyTypes.Contains(c)).Distinct(StringComparer.OrdinalIgnoreCase))
+		{
+			var reaches = policy.ReachOf(code) switch
+			{
+				RecordReach.All => true,
+				RecordReach.Team => (await directory.TeamMemberIdsAsync(headId, includeSubTeams: false, ct)).Contains(traineeId),
+				RecordReach.TeamAndSubTeam => (await directory.TeamMemberIdsAsync(headId, includeSubTeams: true, ct)).Contains(traineeId),
+				RecordReach.Department => head.DepartmentId is { } department
+					&& (await directory.DepartmentEmployeeIdsAsync(department, ct)).Contains(traineeId),
+				// Own reaches the head alone, and the head is never the trainee.
+				_ => false
+			};
+			if (reaches) return true;
+		}
+		return false;
+	}
+
+	/// <summary>The default head, or someone who reaches the trainee (R37).</summary>
+	public static async Task<bool> MayBeHeadAsync(IEmployeeDirectory directory, int headId, int? defaultHeadId, int traineeId, CancellationToken ct) =>
+		headId == defaultHeadId || await ReachesAsync(directory, headId, traineeId, ct);
+}
+
 /// <summary>Sends a signing e-mail; a failure is logged (type and SMTP status only, SEC L6) and reported as false.</summary>
 internal sealed class EvrSigningMailer(IEmailSender email, IEmailTemplate template, ILogger logger)
 {
@@ -104,7 +153,7 @@ internal sealed class EvrSigningMailer(IEmailSender email, IEmailTemplate templa
 		if (to.Count == 0) return false;
 		try
 		{
-			await email.SendAsync(new EmailMessage(to, message.Subject, template.Render(message.Subject, heading, message.Body),
+			await email.SendAsync(new EmailMessage(to, message.Subject, template.Render(EvrSigningEmail.Preheader, heading, message.Body),
 				cc is { Count: > 0 } ? cc : null), ct);
 			return true;
 		}

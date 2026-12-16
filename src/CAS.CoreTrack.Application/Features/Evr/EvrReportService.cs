@@ -33,8 +33,10 @@ public sealed class EvrReportService(
 		// BR-EVR-001: an Agent (reach Own) never sees the Violation Reports page.
 		if (!await currentUser.ReachesOthersAsync(ct)) return ApiResponses.Ok(new List<EvrReportRowDto>());
 
+		var me = await currentUser.GetEmployeeIdAsync(ct);
 		var query = await scope.ApplyAsync(uow.Repository<EvrReport>().Query(), ScopePolicies.Evr, r => r.EmployeeId, ct);
-		query = query.WithStatus(filter.Status);
+		// R39: an EVR about the caller only once Issued or Signed.
+		query = query.ShownTo(me).WithStatus(filter.Status);
 		if (filter.Level is { } level) query = query.Where(r => r.Level == level);
 		if (filter.NeedsReview is { } needsReview) query = query.Where(r => r.NeedsReview == needsReview);
 		if (filter.From is { } from)
@@ -61,7 +63,7 @@ public sealed class EvrReportService(
 		var reports = await executor.ToListAsync(query.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.ReportId), ct);
 		await EvrReportAccess.AttachSigningAsync(uow, executor, reports, ct);
 		var people = await EvrPeople.EmployeesAsync(uow, executor, reports.Select(r => r.EmployeeId).ToList(), ct);
-		var rows = reports.Select(r => Row(r, people.GetValueOrDefault(r.EmployeeId)));
+		var rows = reports.Select(r => Row(r, people.GetValueOrDefault(r.EmployeeId), r.IsAbout(me)));
 		if (!string.IsNullOrWhiteSpace(filter.SigningState))
 			rows = rows.Where(r => string.Equals(r.SigningState, filter.SigningState.Trim(), StringComparison.OrdinalIgnoreCase));
 		return ApiResponses.Ok(rows.ToList());
@@ -70,9 +72,11 @@ public sealed class EvrReportService(
 	public async Task<ApiResponse<EvrReportDetailDto>> GetAsync(int reportId, CancellationToken ct = default)
 	{
 		var report = await _flow.VisibleAsync(currentUser, scope, reportId, ct);
-		var notes = await executor.ToListAsync(uow.Repository<EvrReportNote>().Query()
+		// R39: the subject reads their own (Issued or Signed) EVR without notes, override reason, cancel reason, Cc or history.
+		var asSubject = report.IsAbout(await currentUser.GetEmployeeIdAsync(ct));
+		var notes = asSubject ? [] : await executor.ToListAsync(uow.Repository<EvrReportNote>().Query()
 			.Where(n => n.ReportId == reportId).OrderByDescending(n => n.CreatedAt).ThenByDescending(n => n.ReportNoteId), ct);
-		var history = await executor.ToListAsync(uow.Repository<EvrHistory>().Query()
+		var history = asSubject ? [] : await executor.ToListAsync(uow.Repository<EvrHistory>().Query()
 			.Where(h => h.EntityType == EvrHistoryEntity.Evr && h.EntityId == reportId)
 			.OrderBy(h => h.PerformedAt).ThenBy(h => h.HistoryId), ct);
 		var people = await EvrPeople.EmployeesAsync(uow, executor,
@@ -80,7 +84,7 @@ public sealed class EvrReportService(
 				.. report.SigningRequests.Where(s => s.VoidedBy is not null).Select(s => s.VoidedBy!.Value)], ct);
 		string? NameOf(int? id) => id is { } x && people.TryGetValue(x, out var e) ? EvrPeople.NameOf(e, x) : null;
 
-		return ApiResponses.Ok(new EvrReportDetailDto(Row(report, people.GetValueOrDefault(report.EmployeeId)))
+		return ApiResponses.Ok(new EvrReportDetailDto(Row(report, people.GetValueOrDefault(report.EmployeeId), asSubject))
 		{
 			EmployeePosition = report.EmployeePosition,
 			PreviousLevel = report.PreviousLevel,
@@ -97,7 +101,7 @@ public sealed class EvrReportService(
 			ApprovedAt = report.ApprovedAt,
 			CancelledBy = report.CancelledBy,
 			CancelledAt = report.CancelledAt,
-			CancelReason = report.CancelReason,
+			CancelReason = asSubject ? null : report.CancelReason,
 			ReviewedAt = report.ReviewedAt,
 			TraineeExplanation = report.Signatures.FirstOrDefault(s => s.Role == EvrSignatureRole.Trainee)?.Comment,
 			Signatures = report.Signatures.OrderBy(s => s.SignedAt)
@@ -108,7 +112,7 @@ public sealed class EvrReportService(
 				HeadEmployeeId = s.HeadEmployeeId,
 				HeadName = s.HeadName,
 				HeadEmail = s.HeadEmail,
-				CcEmails = EvrCcEmails.Split(s.CcEmails),
+				CcEmails = asSubject ? [] : EvrCcEmails.Split(s.CcEmails),
 				Status = s.Status,
 				SentBy = s.SentBy,
 				SentByName = NameOf(s.SentBy),
@@ -179,7 +183,7 @@ public sealed class EvrReportService(
 
 	public async Task<ApiResponse> OverrideAsync(int reportId, OverrideEvrRequest request, CancellationToken ct = default)
 	{
-		var report = await _flow.EditableAsync(scope, reportId, ct);
+		var report = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 		var actor = await currentUser.ActorAsync(ct);
 		if (report.Status != EvrReportStatus.DraftReady) throw new ConflictException(EvrReportMessages.OverrideDraftOnly);
 
@@ -208,7 +212,7 @@ public sealed class EvrReportService(
 	public async Task<ApiResponse<EvrReportNoteDto>> AddNoteAsync(int reportId, AddEvrNoteRequest request, CancellationToken ct = default)
 	{
 		// Any status: a note on a cancelled or signed EVR is still useful.
-		var report = await _flow.EditableAsync(scope, reportId, ct);
+		var report = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 		var actor = await currentUser.ActorAsync(ct);
 		var note = new EvrReportNote
 		{
@@ -249,7 +253,7 @@ public sealed class EvrReportService(
 
 	public async Task<ApiResponse> IssueAsync(int reportId, CancellationToken ct = default)
 	{
-		var report = await _flow.EditableAsync(scope, reportId, ct);
+		var report = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 		var actor = await currentUser.ActorAsync(ct);
 		await _flow.IssueAsync(report, actor, ct);
 		await uow.SaveChangesAsync(ct);
@@ -261,7 +265,7 @@ public sealed class EvrReportService(
 	public async Task<ApiResponse> RevertAsync(int reportId, EvrReasonRequest request, CancellationToken ct = default)
 	{
 		var reason = EvrReportAccess.RequireReason(request.Reason);
-		var report = await _flow.EditableAsync(scope, reportId, ct);
+		var report = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 		var actor = await currentUser.ActorAsync(ct);
 		await _flow.RevertAsync(report, actor, reason, ct);
 		await uow.SaveChangesAsync(ct);
@@ -271,7 +275,7 @@ public sealed class EvrReportService(
 	public async Task<ApiResponse> CancelAsync(int reportId, EvrReasonRequest request, CancellationToken ct = default)
 	{
 		var reason = EvrReportAccess.RequireReason(request.Reason);
-		var report = await _flow.EditableAsync(scope, reportId, ct);
+		var report = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 		var actor = await currentUser.ActorAsync(ct);
 		await _flow.CancelAsync(report, actor, reason, ct);
 		await uow.SaveChangesAsync(ct);
@@ -281,7 +285,7 @@ public sealed class EvrReportService(
 	public async Task<ApiResponse> MarkReviewedAsync(int reportId, EvrReasonRequest request, CancellationToken ct = default)
 	{
 		var reason = EvrReportAccess.RequireReason(request.Reason);
-		var report = await _flow.EditableAsync(scope, reportId, ct);
+		var report = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 		var actor = await currentUser.ActorAsync(ct);
 		await _flow.MarkReviewedAsync(report, actor, reason, ct);
 		await uow.SaveChangesAsync(ct);
@@ -290,10 +294,11 @@ public sealed class EvrReportService(
 
 	public async Task<ApiResponse<EvrMemoStateDto>> RegenerateMemoAsync(int reportId, CancellationToken ct = default)
 	{
-		var report = await _flow.EditableAsync(scope, reportId, ct);
+		var report = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 		var actor = await currentUser.ActorAsync(ct);
 		if (report.Status == EvrReportStatus.Cancelled) throw new ConflictException(EvrReportMessages.CancelledHasNoMemo);
-		var ok = await Memo.RefreshStatusAsync(report, actor, ct);
+		// Nothing else was saved: a lost race here is the 409 (Reload and try again), not a memo warning.
+		var ok = await Memo.RefreshStatusAsync(report, actor, ct, afterCommit: false);
 		return ApiResponses.Ok(new EvrMemoStateDto(report.MemoStatus, report.MemoError), ok ? "Memo generated." : EvrReportMessages.MemoFailed);
 	}
 
@@ -306,7 +311,7 @@ public sealed class EvrReportService(
 	{
 		var (report, actor) = await _flow.WithNumberRetryAsync(async () =>
 		{
-			var tracked = await _flow.EditableAsync(scope, reportId, ct);
+			var tracked = await _flow.EditableAsync(currentUser, scope, reportId, ct);
 			var me = await currentUser.ActorAsync(ct);
 			var employee = await EvrPeople.EmployeeAsync(uow, executor, me, ct);
 			await _flow.ApproveAsync(tracked, me, EvrPeople.NameOf(employee, me), signature, ct);
@@ -319,7 +324,8 @@ public sealed class EvrReportService(
 
 	private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-	internal static EvrReportRowDto Row(EvrReport r, VwEvrTraineeEmployee? employee) => new()
+	/// <param name="asSubject">R39: the row is about the caller - the override reason is withheld.</param>
+	internal static EvrReportRowDto Row(EvrReport r, VwEvrTraineeEmployee? employee, bool asSubject) => new()
 	{
 		ReportId = r.ReportId,
 		ReferenceCode = r.ReferenceCode,
@@ -335,7 +341,7 @@ public sealed class EvrReportService(
 		EffectiveSanction = r.EffectiveSanction(),
 		PolicyBasis = r.PolicyBasis,
 		PolicyBasisOverride = r.PolicyBasisOverride,
-		OverrideReason = r.OverrideReason,
+		OverrideReason = asSubject ? null : r.OverrideReason,
 		TriggerCounters = r.TriggerCounters,
 		OccurrenceDates = EvrReportAccess.OccurrenceTexts(r.OccurrenceDatesJson),
 		Status = r.Status,

@@ -2,6 +2,7 @@ using CAS.CoreTrack.Application.Common.Exceptions;
 using CAS.CoreTrack.Application.Features.Dashboard;
 using CAS.CoreTrack.Application.Features.Evr;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Evr;
+using CAS.CoreTrack.Infrastructure.Persistence.UnitOfWork;
 using Microsoft.Extensions.DependencyInjection;
 using static CAS.CoreTrack.Application.Tests.Evr.EvrDb;
 
@@ -59,6 +60,21 @@ public sealed class EvrSigningServiceTests : IDisposable
 		Assert.Null(mail.Attachments);
 	}
 
+	// R41 (SEC L6): the subject line carries the trainee's name; the hidden preheader is a constant, never the subject.
+	[Fact]
+	public async Task BR_EVR_004_R41_TheEmailPreheader_NeverCarriesHrisText()
+	{
+		var id = _db.Report(Trainee, EvrReportStatus.Issued);
+		_db.Db.Exec($"UPDATE app.TraineeEmployeeView SET first_name = '<i>Ann</i>' WHERE employee_id = {Trainee}");
+
+		await Requests(Admin, s => s.SendAsync(id, new SendEvrForSigningRequest()));
+
+		var mail = Assert.Single(_db.Db.Email.Sent);
+		Assert.Contains("<i>Ann</i>", mail.Subject, StringComparison.Ordinal);
+		Assert.DoesNotContain("<i>Ann</i>", mail.HtmlBody, StringComparison.Ordinal);
+		Assert.Contains(EvrSigningEmail.Preheader, mail.HtmlBody, StringComparison.Ordinal);
+	}
+
 	[Fact]
 	public async Task BR_EVR_004_Send_OnlyAnIssuedEvr_OneActiveRequest()
 	{
@@ -111,8 +127,9 @@ public sealed class EvrSigningServiceTests : IDisposable
 		Assert.Equal(1, _db.Count("SigningRequests", $"ReportId = {id} AND Status = 'Voided' AND VoidedAt = '2026-12-03 10:00:00' AND VoidReason = 'Wrong head'"));
 		Assert.Equal(0, _db.Count("ReportSignatures", $"ReportId = {id} AND Role = 'Head'"));
 		Assert.Equal(1, Histories(id, EvrReportActions.SignatureRemoved));
-		await Requests(Admin, s => s.SendAsync(id, new SendEvrForSigningRequest { HeadEmployeeId = TlB }));
-		Assert.Equal(1, _db.Count("SigningRequests", $"ReportId = {id} AND Status = 'Active' AND HeadEmployeeId = {TlB}"));
+		// R37: a chosen head must be the default head or reach the trainee (Admin reaches every trainee).
+		await Requests(Admin, s => s.SendAsync(id, new SendEvrForSigningRequest { HeadEmployeeId = Admin }));
+		Assert.Equal(1, _db.Count("SigningRequests", $"ReportId = {id} AND Status = 'Active' AND HeadEmployeeId = {Admin}"));
 		// The voided head no longer reaches the sign page through that request.
 		await Assert.ThrowsAsync<ForbiddenException>(() => Signing(TlA, s => s.GetSignPageAsync(id)));
 	}
@@ -155,6 +172,95 @@ public sealed class EvrSigningServiceTests : IDisposable
 		Assert.DoesNotContain(rows, r => r.EmployeeId == Trainee);
 		Assert.True(rows.Single(r => r.EmployeeId == TlA) is { IsTeamLead: true, HasLogin: true });
 		Assert.True(rows.Count <= EvrSigningRequestService.MaxCandidates);
+		// R37: the default head and anyone whose access reaches the trainee may be named; a peer or another team's lead not.
+		Assert.Equal((true, true, false, false),
+			(rows.Single(r => r.EmployeeId == TlA).CanBeHead, rows.Single(r => r.EmployeeId == Admin).CanBeHead,
+				rows.Single(r => r.EmployeeId == Trainee2).CanBeHead, rows.Single(r => r.EmployeeId == TlB).CanBeHead));
+	}
+
+	// ---- R37 (SEC M1): the chosen head ---------------------------------------------------------------------------
+
+	[Fact]
+	public async Task BR_EVR_004_R37_APeerAgentAsHead_Is409_NothingSent()
+	{
+		var id = _db.Report(Trainee, EvrReportStatus.Issued);
+
+		var peer = await Assert.ThrowsAsync<ConflictException>(() =>
+			Requests(Admin, s => s.SendAsync(id, new SendEvrForSigningRequest { HeadEmployeeId = Trainee2 })));
+		var otherTeamLead = await Assert.ThrowsAsync<ConflictException>(() =>
+			Requests(Admin, s => s.SendAsync(id, new SendEvrForSigningRequest { HeadEmployeeId = TlB })));
+
+		Assert.Equal(EvrSigningRules.HeadOutOfReachMessage, peer.Message);
+		Assert.Equal(EvrSigningRules.HeadOutOfReachMessage, otherTeamLead.Message);
+		Assert.Equal(0, _db.Count("SigningRequests"));
+		Assert.Empty(_db.Db.Email.Sent);
+	}
+
+	[Fact]
+	public async Task BR_EVR_004_R37_TheDefaultHead_AndAnInReachLead_AreAllowed()
+	{
+		var byDefault = _db.Report(Trainee, EvrReportStatus.Issued);
+		var inReach = _db.Report(Trainee2, EvrReportStatus.Issued);
+		// Trainee2's roster lead is now TlB (the default head), yet TlA's Team Roster reach still covers Trainee2.
+		_db.Db.Exec($"UPDATE app.EmployeeRosters SET TeamLeadId = {TlB} WHERE EmployeeId = {Trainee2}");
+
+		await Requests(Admin, s => s.SendAsync(byDefault, new SendEvrForSigningRequest { HeadEmployeeId = TlA }));
+		await Requests(Admin, s => s.SendAsync(inReach, new SendEvrForSigningRequest { HeadEmployeeId = TlA }));
+
+		Assert.Equal(1, _db.Count("SigningRequests", $"ReportId = {byDefault} AND Status = 'Active' AND HeadEmployeeId = {TlA}"));
+		Assert.Equal(1, _db.Count("SigningRequests", $"ReportId = {inReach} AND Status = 'Active' AND HeadEmployeeId = {TlA}"));
+	}
+
+	// ---- R40 (SEC L3): a head signature never outlives its request ------------------------------------------------
+
+	/// <summary>SQL Server moves a rowversion on every UPDATE; SQLite does not, so the race tests add the trigger.</summary>
+	private void RowVersionMovesOnEveryUpdate() =>
+		_db.Db.Exec("CREATE TRIGGER evr.ReportsRowVersion AFTER UPDATE ON Reports WHEN NEW.RowVersion = OLD.RowVersion " +
+			"BEGIN UPDATE Reports SET RowVersion = randomblob(8) WHERE ReportId = NEW.ReportId; END;");
+
+	[Fact]
+	public async Task BR_EVR_004_R40_AVoidCommittedDuringTheHeadSignature_MakesTheSignature409()
+	{
+		var id = await SentAsync();
+		RowVersionMovesOnEveryUpdate();
+		_db.Db.BeforeNextSave = async () => await Requests(Admin, s => s.VoidAsync(id, Because));
+
+		var refused = await Assert.ThrowsAsync<ConflictException>(() => Signing(TlA, s => s.SignAsHeadAsync(id, Sign)));
+
+		Assert.Equal(UnitOfWork.ConcurrencyMessage, refused.Message);
+		Assert.Equal(1, _db.Count("SigningRequests", $"ReportId = {id} AND Status = 'Voided'"));
+		Assert.Equal(0, _db.Count("ReportSignatures", $"ReportId = {id} AND Role = 'Head'"));
+	}
+
+	[Fact]
+	public async Task BR_EVR_004_R40_AHeadSignatureCommittedDuringAVoid_MakesTheVoid409()
+	{
+		var id = await SentAsync();
+		RowVersionMovesOnEveryUpdate();
+		_db.Db.BeforeNextSave = async () => await Signing(TlA, s => s.SignAsHeadAsync(id, Sign));
+
+		var refused = await Assert.ThrowsAsync<ConflictException>(() => Requests(Admin, s => s.VoidAsync(id, Because)));
+
+		Assert.Equal(UnitOfWork.ConcurrencyMessage, refused.Message);
+		// The signature stands on a request that is still Active: no orphan.
+		Assert.Equal(1, _db.Count("SigningRequests", $"ReportId = {id} AND Status = 'Active'"));
+		Assert.Equal(1, _db.Count("ReportSignatures", $"ReportId = {id} AND Role = 'Head'"));
+	}
+
+	[Fact]
+	public async Task BR_EVR_004_R40_AnOrphanHeadSignature_IsClearedBySend_WithAHistoryRow()
+	{
+		var id = _db.Report(Trainee, EvrReportStatus.Issued);
+		var voided = _db.Request(id, TlA, EvrSigningRequestStatus.Voided);
+		_db.Sign(id, EvrSignatureRole.Head, TlA, voided);
+
+		await Requests(Admin, s => s.SendAsync(id, new SendEvrForSigningRequest()));
+
+		Assert.Equal(0, _db.Count("ReportSignatures", $"ReportId = {id} AND Role = 'Head'"));
+		Assert.Equal(1, Histories(id, EvrReportActions.SignatureRemoved));
+		// The new request's head signs as on any fresh request.
+		Assert.Equal(EvrReportMessages.HeadSigned, (await Signing(TlA, s => s.SignAsHeadAsync(id, Sign))).Message);
+		Assert.Equal(1, _db.Count("ReportSignatures", $"ReportId = {id} AND Role = 'Head'"));
 	}
 
 	// ---- Signatures -------------------------------------------------------------------------------------------------

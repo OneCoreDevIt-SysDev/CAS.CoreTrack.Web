@@ -251,6 +251,13 @@ public sealed record EvrHeadCandidateDto
 
 	/// <summary>The trainee's Team Roster lead (the default head when set).</summary>
 	public bool IsTeamLead { get; init; }
+
+	/// <summary>
+	/// Ruling R37: a send accepts this person as head - the trainee's default head (roster lead, else the team's default
+	/// lead, else the HRIS immediate superior), or someone whose access reaches the trainee under ScopePolicies.Evr.
+	/// A send naming anyone else is refused with 409.
+	/// </summary>
+	public bool CanBeHead { get; init; }
 }
 
 // ---- Sign page, My EVRs, to-sign -----------------------------------------------------------------------------------

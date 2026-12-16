@@ -177,14 +177,21 @@ internal static class EvrReportAccess
 		if (!await user.ReachesOthersAsync(ct)) throw reference.NotFound();
 		var report = await flow.LoadAsync(reportId, ct);
 		await scope.EnsureCanViewAsync(ScopePolicies.Evr, reference, report?.AsScoped(), ct);
-		return report!;
+		// R39: the subject's own EVR before it is Issued answers as a missing one.
+		if (report!.IsHiddenFrom(await user.GetEmployeeIdAsync(ct))) throw reference.NotFound();
+		return report;
 	}
 
-	/// <summary>The tracked EVR the caller may change: 404 out of scope, 409 about themselves or read-only (HR). Scope runs first.</summary>
-	public static async Task<EvrReport> EditableAsync(this EvrReportWorkflow flow, IRecordScope scope, int reportId, CancellationToken ct)
+	/// <summary>
+	/// The tracked EVR the caller may change: 404 out of scope (and, R39, the caller's own EVR before it is Issued, so a
+	/// 409 never confirms it exists), 409 about themselves or read-only (HR). Scope runs first.
+	/// </summary>
+	public static async Task<EvrReport> EditableAsync(this EvrReportWorkflow flow, ICurrentUser user, IRecordScope scope, int reportId, CancellationToken ct)
 	{
+		var reference = Ref(reportId);
 		var report = await flow.LoadTrackedAsync(reportId, ct);
-		await scope.EnsureCanEditAsync(ScopePolicies.Evr, Ref(reportId), report?.AsScoped(), ct);
+		if (report is not null && report.IsHiddenFrom(await user.GetEmployeeIdAsync(ct))) throw reference.NotFound();
+		await scope.EnsureCanEditAsync(ScopePolicies.Evr, reference, report?.AsScoped(), ct);
 		return report!;
 	}
 
@@ -393,6 +400,8 @@ internal sealed class EvrReportWorkflow(IUnitOfWork uow, IQueryExecutor executor
 	{
 		var active = report.ActiveRequest();
 		if (active is null) return false;
+		// R40 (SEC L3): the void updates the EVR row, so a head signature committed since this read makes the save 409.
+		Touch(report);
 		active.Status = EvrSigningRequestStatus.Voided;
 		active.VoidedBy = actor;
 		active.VoidedAt = Now;
@@ -403,6 +412,30 @@ internal sealed class EvrReportWorkflow(IUnitOfWork uow, IQueryExecutor executor
 			new { signingRequestId = active.SigningRequestId, headName = active.HeadName, reason }, actor, ct);
 		return true;
 	}
+
+	/// <summary>
+	/// R40 (SEC L3): marks the tracked EVR modified (the OVR precedent: <c>Repository.Update</c>), so its save is an UPDATE
+	/// of evr.Reports guarded by the RowVersion: a void, revert, cancel or head signature committed since this read makes
+	/// the save 409 (UnitOfWork.ConcurrencyMessage). The interceptor stamps UpdatedAt / UpdatedBy; nothing else changes.
+	/// Call it before changing the EVR: Update accepts the current values as the originals.
+	/// </summary>
+	public void Touch(EvrReport report) => uow.Repository<EvrReport>().Update(report);
+
+	/// <summary>
+	/// R40 (SEC L3) self-heal: head and trainee signatures belong to the Active request; with none Active (a void that
+	/// lost a race before the fix, or a migrated row), any that remain are removed - each with its SignatureRemoved
+	/// history row first, as on a void (ruling R11) - so the next request starts clean. True when any was removed.
+	/// </summary>
+	public async Task<bool> RemoveOrphanSignaturesAsync(EvrReport report, int actor, CancellationToken ct)
+	{
+		if (report.HasActiveRequest()) return false;
+		var orphans = report.Signatures.Where(s => s.Role is EvrSignatureRole.Head or EvrSignatureRole.Trainee).ToList();
+		foreach (var orphan in orphans)
+			await RemoveSignatureAsync(report, orphan, actor, OrphanSignatureReason, ct);
+		return orphans.Count > 0;
+	}
+
+	public const string OrphanSignatureReason = "Not tied to an active signing request";
 
 	/// <summary>BR-EVR-008: a signature is the one EVR row that is removed; the Histories row keeps who signed and when.</summary>
 	public async Task RemoveSignatureAsync(EvrReport report, EvrReportSignature signature, int actor, string reason, CancellationToken ct)
@@ -466,9 +499,12 @@ internal sealed class EvrMemoRenderer(IUnitOfWork uow, IQueryExecutor executor, 
 
 	/// <summary>
 	/// Renders the memo and records the outcome on the tracked EVR, then saves. A failure is logged (type only) and
-	/// stored as a generic MemoError; it never fails the action that asked for it.
+	/// stored as a generic MemoError; it never fails the action that asked for it. With <paramref name="afterCommit"/>
+	/// (approve, issue: their own change is already saved) a save that loses a race to another change of the EVR is
+	/// dropped and reported as false - the committed action still answers 200 with the memo warning, and Issue keeps
+	/// asking for a regenerated memo. Without it (Regenerate memo) the 409 stands.
 	/// </summary>
-	public async Task<bool> RefreshStatusAsync(EvrReport report, int actor, CancellationToken ct)
+	public async Task<bool> RefreshStatusAsync(EvrReport report, int actor, CancellationToken ct, bool afterCommit = true)
 	{
 		bool ok;
 		try
@@ -481,11 +517,24 @@ internal sealed class EvrMemoRenderer(IUnitOfWork uow, IQueryExecutor executor, 
 			logger.LogError(e, "EVR memo render failed for report {ReportId}", report.ReportId);
 			ok = false;
 		}
+		var (status, error) = (report.MemoStatus, report.MemoError);
 		report.MemoStatus = ok ? EvrMemoStatus.Generated : EvrMemoStatus.Failed;
 		report.MemoError = ok ? null : EvrReportMessages.MemoFailed;
 		await uow.Repository<EvrHistory>().AddAsync(EvrHistories.Create(EvrHistoryEntity.Evr, report.ReportId,
 			ok ? EvrReportActions.MemoGenerated : EvrReportActions.MemoFailed, null, actor, clock.Now), ct);
-		await uow.SaveChangesAsync(ct);
+		try
+		{
+			await uow.SaveChangesAsync(ct);
+		}
+		catch (ConflictException) when (afterCommit)
+		{
+			// Final review Minor 1: the EVR changed between the committed action and this save (UnitOfWork's
+			// concurrency 409). Nothing of this save was written; the stored memo status stands.
+			logger.LogWarning("The memo status of EVR {ReportId} was not saved: the EVR changed at the same time", report.ReportId);
+			uow.DiscardChanges();
+			(report.MemoStatus, report.MemoError) = (status, error);
+			return false;
+		}
 		return ok;
 	}
 

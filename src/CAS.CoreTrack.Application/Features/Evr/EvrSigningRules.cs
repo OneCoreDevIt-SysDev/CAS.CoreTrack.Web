@@ -31,6 +31,11 @@ public sealed record SendCandidate(
 public static class EvrSigningRules
 {
 	public const string NotSignerMessage = "You are not the signer for this EVR.";
+
+	/// <summary>Ruling R37 (open question (cc)): the chosen head is neither the default head nor anyone who reaches the trainee.</summary>
+	public const string HeadOutOfReachMessage =
+		"Choose the trainee's default head or someone whose CoreTrack access covers this trainee (an Administrator, " +
+		"Operations Manager, Business Process Manager, or a lead with the trainee on their Team Roster team).";
 	public const int MaxReasonLength = 500;
 	public const int MaxExplanationLength = 2000;
 

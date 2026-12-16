@@ -28,9 +28,10 @@ public sealed class EvrCertificationService(
 	{
 		if (!await currentUser.ReachesOthersAsync(ct)) return ApiResponses.Ok(new List<EvrCertificationRowDto>());
 
-		// BR-EVR-008: an Excluded trainee left the Tracker and has no certification.
+		// BR-EVR-008: an Excluded trainee left the Tracker and has no certification. R39: never the caller's own enrolment.
 		var query = await scope.ApplyAsync(
-			uow.Repository<EvrEnrolment>().Query().Where(e => e.Status != EvrEnrolmentStatus.Excluded), ScopePolicies.Evr, e => e.EmployeeId, ct);
+			uow.Repository<EvrEnrolment>().Query().Where(e => e.Status != EvrEnrolmentStatus.Excluded).NotAbout(await currentUser.GetEmployeeIdAsync(ct)),
+			ScopePolicies.Evr, e => e.EmployeeId, ct);
 		if (filter.TeamId is { } team)
 		{
 			var members = RosterTeamNames.MemberIds(uow, team);
@@ -63,6 +64,8 @@ public sealed class EvrCertificationService(
 		if (!await currentUser.ReachesOthersAsync(ct)) throw reference.NotFound();
 		var enrolment = await executor.FirstOrDefaultAsync(uow.Repository<EvrEnrolment>().Query().Where(e => e.EnrolmentId == enrolmentId), ct);
 		await scope.EnsureCanViewAsync(ScopePolicies.Evr, reference, enrolment?.AsScoped(), ct);
+		// R39: the caller's own enrolment answers as a missing one.
+		if (enrolment.IsHiddenFrom(await currentUser.GetEmployeeIdAsync(ct))) throw reference.NotFound();
 		return ApiResponses.Ok(await DetailAsync(enrolmentId, ct));
 	}
 
