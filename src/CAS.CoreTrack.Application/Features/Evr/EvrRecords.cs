@@ -185,6 +185,43 @@ internal static class EvrReportFactory
 		};
 	}
 
+	/// <summary>
+	/// A manual EVR (old EvrReportFactory.cs:105-144, Training only): the trainee's current counters and occurrence
+	/// dates, TriggerCounters "Manual", no level event. The snapshot is frozen here (BR-EVR-002); the team is the roster team (R13).
+	/// </summary>
+	public static EvrReport FromManual(
+		EvrEnrolment enrolment, EvrRuleLevel ruleLevel, RuleSetSnapshot rules, VwEvrTraineeEmployee? employee, string? teamName,
+		IEnumerable<OccurrenceDate> occurrences, string justification, string? sanctionOverride, string referenceCode)
+	{
+		var status = enrolment.TraineeStatus;
+		var score = EvrDetection.ComputeScore(ruleLevel.Level, rules);
+		return new EvrReport
+		{
+			EnrolmentId = enrolment.EnrolmentId,
+			EmployeeId = enrolment.EmployeeId,
+			ReferenceCode = referenceCode,
+			Level = ruleLevel.Level,
+			PreviousLevel = status?.CurrentLevel ?? 0,
+			TriggerCounters = "Manual",
+			AbsenceCount = status?.AbsenceCount ?? 0,
+			LateCount = status?.LateCount ?? 0,
+			LateMinutesTotal = status?.LateMinutesTotal ?? 0,
+			ScorePercent = score.Percent,
+			ScorePoints = score.Points,
+			OccurrenceDatesJson = OccurrenceDatesJson(occurrences.OrderBy(o => o.Date)),
+			SanctionName = ruleLevel.SanctionName,
+			PolicyBasis = PolicyBasisFor(ruleLevel),
+			SanctionOverride = string.IsNullOrWhiteSpace(sanctionOverride) ? null : sanctionOverride.Trim(),
+			IsManual = true,
+			ManualJustification = justification.Trim(),
+			Status = EvrReportStatus.DraftReady,
+			MemoStatus = EvrMemoStatus.None,
+			EmployeePosition = employee?.Position,
+			DepartmentName = employee?.DepartmentName,
+			TeamName = teamName
+		};
+	}
+
 	/// <summary>The occurrence dates as stored: <c>[{"date":"yyyy-MM-dd","type":"Absence"}]</c> (EvrReportFactory.cs:57-58).</summary>
 	public static string OccurrenceDatesJson(IEnumerable<OccurrenceDate> dates) =>
 		JsonSerializer.Serialize(dates.Select(d => new { date = d.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), type = d.Type }));

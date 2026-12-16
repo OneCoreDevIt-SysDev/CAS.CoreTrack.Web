@@ -230,7 +230,10 @@ on new rows. A cancelled EVR has no memo to regenerate (409 "A cancelled EVR has
 
 From the prototype (section 2) and the seeded menus (`App_Menus_And_Grants.sql:248-256`, `/trainee-attendance/...`).
 The Trainee Detail and sign pages have no menu row of their own; their routes are for the frontend task to set
-(the old portal used `/evr-attendance/trainee/{enrolmentId}`).
+(the old portal used `/evr-attendance/trainee/{enrolmentId}`). The Trainee Detail route is
+`/trainee-attendance/trainee/{enrolmentId}` (ruling R21). The signing e-mails (Task 2c) link the sign page as
+`/trainee-attendance/sign/{reportId}` and the Signed notice links `/trainee-attendance/violation-reports`
+(`EvrSigningEmail.SignPagePath`, `ReportsPath`), so the frontend must use those two routes.
 
 | Page (menu route) | Who | Contents |
 | --- | --- | --- |

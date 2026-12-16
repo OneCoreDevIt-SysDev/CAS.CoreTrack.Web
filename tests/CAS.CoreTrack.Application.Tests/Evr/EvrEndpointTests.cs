@@ -16,7 +16,19 @@ namespace CAS.CoreTrack.Application.Tests.Evr;
 public sealed class EvrEndpointTests
 {
 	private static readonly Type[] Controllers =
-		[typeof(EvrTraineesController), typeof(EvrDetectionController), typeof(EvrRuleSetsController), typeof(EvrCertificationsController)];
+		[typeof(EvrTraineesController), typeof(EvrDetectionController), typeof(EvrRuleSetsController), typeof(EvrCertificationsController),
+			typeof(EvrReportsController), typeof(EvrSigningController), typeof(EvrTeamController)];
+
+	// R14: the Team Roster controllers (Task 2d) are excluded BY NAME - they live under api/evr but belong to the roster,
+	// and BR-EVR-007 lets a roster team be soft deleted (DELETE api/evr/roster-teams/{id}). EvrRosterEndpointTests owns them.
+	private static readonly string[] RosterControllers =
+		[nameof(EvrRosterController), nameof(EvrRosterTeamsController), nameof(EvrEmployeeRostersController)];
+
+	/// <summary>Every Evr* controller of the Web.Server assembly except the roster's (R14).</summary>
+	private static IEnumerable<Type> EvrControllers() =>
+		typeof(EvrTraineesController).Assembly.GetTypes()
+			.Where(t => t is { IsClass: true, IsAbstract: false } && t.Name.StartsWith("Evr", StringComparison.Ordinal)
+				&& t.Name.EndsWith("Controller", StringComparison.Ordinal) && !RosterControllers.Contains(t.Name));
 
 	private static IEnumerable<(Type Controller, MethodInfo Action)> Actions() =>
 		Controllers.SelectMany(c => c.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly)
@@ -53,7 +65,39 @@ public sealed class EvrEndpointTests
 		["POST api/evr/rule-sets"] = "evr.settings",
 		["GET api/evr/certifications"] = "evr.view",
 		["GET api/evr/certifications/{enrolmentId:int}"] = "evr.view",
-		["POST api/evr/certifications/{enrolmentId:int}/recompute"] = "evr.settings"
+		["POST api/evr/certifications/{enrolmentId:int}/recompute"] = "evr.settings",
+		// Task 2c: the Violation Reports page.
+		["GET api/evr/reports"] = "evr.view",
+		["GET api/evr/reports/{id:int}"] = "evr.view",
+		["POST api/evr/reports"] = "evr.edit",
+		["PUT api/evr/reports/{id:int}/override"] = "evr.edit",
+		["POST api/evr/reports/{id:int}/notes"] = "evr.note",
+		["POST api/evr/reports/{id:int}/approve"] = "evr.approve",
+		["POST api/evr/reports/approve-many"] = "evr.approve",
+		["POST api/evr/reports/{id:int}/issue"] = "evr.approve",
+		["POST api/evr/reports/{id:int}/revert"] = "evr.approve",
+		["POST api/evr/reports/{id:int}/cancel"] = "evr.approve",
+		["POST api/evr/reports/{id:int}/mark-reviewed"] = "evr.edit",
+		["GET api/evr/reports/{id:int}/memo"] = "evr.view",
+		["POST api/evr/reports/{id:int}/memo/regenerate"] = "evr.edit",
+		["POST api/evr/reports/{id:int}/signing/send"] = "evr.edit",
+		["POST api/evr/reports/signing/send-many"] = "evr.edit",
+		["POST api/evr/reports/signing/preview"] = "evr.edit",
+		["GET api/evr/reports/{id:int}/signing/head-candidates"] = "evr.edit",
+		["POST api/evr/reports/{id:int}/signing/resend"] = "evr.edit",
+		["POST api/evr/reports/{id:int}/signing/void"] = "evr.edit",
+		// My EVRs and the sign page.
+		["GET api/evr/signing/my"] = "evr.acknowledge",
+		["GET api/evr/signing/to-sign"] = "evr.acknowledge",
+		["GET api/evr/signing/{id:int}"] = "evr.acknowledge",
+		["GET api/evr/signing/{id:int}/memo"] = "evr.acknowledge",
+		["POST api/evr/signing/{id:int}/sign-head"] = "evr.acknowledge",
+		["POST api/evr/signing/{id:int}/sign-trainee"] = "evr.acknowledge",
+		// Team Violation Reports.
+		["GET api/evr/team/reports"] = "evr.team",
+		["GET api/evr/team/{id:int}/memo"] = "evr.team",
+		["POST api/evr/team/sign-many"] = "evr.team",
+		["POST api/evr/team/cancel-many"] = "evr.team"
 	};
 
 	[Fact]
@@ -71,6 +115,16 @@ public sealed class EvrEndpointTests
 		Assert.Equal(
 			["evr.acknowledge", "evr.approve", "evr.detect", "evr.edit", "evr.enrol", "evr.note", "evr.roster", "evr.settings", "evr.team", "evr.view"],
 			typeof(EvrPermissions).GetFields().Select(f => (string)f.GetRawConstantValue()!).Order(StringComparer.Ordinal));
+	}
+
+	[Fact]
+	public void BR_EVR_008_no_delete()
+	{
+		// Every EVR controller, found by reflection, is in the list above (a new one cannot slip past the permission test),
+		// and none has a DELETE or PATCH action. The source scan of Features/Evr is EvrReportServiceTests.BR_EVR_008_no_delete_InTheEvrServices.
+		Assert.Equal(Controllers.Select(c => c.Name).Order(StringComparer.Ordinal), EvrControllers().Select(c => c.Name).Order(StringComparer.Ordinal));
+		var actions = EvrControllers().SelectMany(c => c.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly));
+		Assert.DoesNotContain(actions, a => a.GetCustomAttributes<HttpDeleteAttribute>().Any() || a.GetCustomAttributes<HttpPatchAttribute>().Any());
 	}
 
 	[Fact]
