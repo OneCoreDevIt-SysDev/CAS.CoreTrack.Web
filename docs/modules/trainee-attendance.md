@@ -438,6 +438,9 @@ BR-EVR-007 (Team Roster):
   `EmployeeSystemName` are unchanged.
 - Given an assignment removed, then `IsActive = 0`, the employee drops out of team reach and a record about
   them is refused with BR-ACC-010's 409.
+- Given an employee removed from their team whose removed row has system name "J Cruz", when they are assigned
+  again, then the new row carries "J Cruz" (ruling R28); given that another active row now holds "J Cruz", then the
+  new row has no system name and the assignment still succeeds.
 - Given a caller with `evr.view` only, when they read the Roster or Team Roster, or POST, PUT or DELETE a team or an
   assignment, then 403; given a caller holding `evr.roster` through a type that does not reach every trainee, then 403.
 

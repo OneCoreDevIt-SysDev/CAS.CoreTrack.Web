@@ -4,7 +4,7 @@ namespace CAS.CoreTrack.Application.Features.Evr;
 
 /// <summary>
 /// The Roster page (old RosterService): a view-only list of active operations employees with their Team Roster team,
-/// scoped by <c>ScopePolicies.Evr</c> (BR-EVR-007, BR-EVR-001).
+/// for a caller whose type reaches every trainee under <c>ScopePolicies.Evr</c>, else 403 (BR-EVR-007, ruling R27).
 /// </summary>
 public interface IEvrRosterService
 {
@@ -38,7 +38,8 @@ public interface IEvrRosterTeamService
 /// <summary>
 /// Team Roster assignments on the shared <c>app.EmployeeRosters</c> (old EmployeeRosterService, BR-EVR-007): one active
 /// row per employee; edit changes the team and team lead only; remove is soft. <c>EmployeeSystemName</c> (the SFR3
-/// link, BR-SFR3-004) is never written. Same access as <see cref="IEvrRosterTeamService"/>.
+/// link, BR-SFR3-004) is never set anew; Assign carries the employee's own over (ruling R28). Same access as
+/// <see cref="IEvrRosterTeamService"/>.
 /// </summary>
 public interface IEvrEmployeeRosterService
 {

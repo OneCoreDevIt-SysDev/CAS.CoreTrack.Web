@@ -12,7 +12,8 @@ namespace CAS.CoreTrack.Application.Features.Evr;
 /// else 403). The invariants every module's team reach relies on (EmployeeDirectorySource.ActiveRosterAsync,
 /// RosterTeamNames): at most one active row per employee (409, backed by UX_EmployeeRosters_EmployeeId_Active), only on
 /// an active team, a lead who is an active employee and never the employee themselves; removal is soft
-/// (<c>IsActive = 0</c>); EmployeeSystemName, the SFR3 name link (BR-SFR3-004), is never written.
+/// (<c>IsActive = 0</c>); EmployeeSystemName, the SFR3 name link (BR-SFR3-004), is never set anew: edit keeps it and
+/// Assign carries the employee's own link over from their removed row (ruling R28).
 /// </summary>
 public sealed class EvrEmployeeRosterService(
 	IUnitOfWork uow,
@@ -86,8 +87,9 @@ public sealed class EvrEmployeeRosterService(
 		{
 			EmployeeId = request.EmployeeId,
 			EmployeeName = EvrPeople.NameOf(employee, request.EmployeeId),
-			// BR-EVR-007: Trainee Attendance never writes the SFR3 name link (BR-SFR3-004); it is set elsewhere.
-			EmployeeSystemName = null,
+			// BR-EVR-007 / ruling R28: Trainee Attendance never sets a new SFR3 name link (BR-SFR3-004); it only carries
+			// the employee's own link over from their removed assignment, so Remove then Assign does not lose it.
+			EmployeeSystemName = await CarriedSystemNameAsync(request.EmployeeId, ct),
 			TeamId = request.TeamId,
 			TeamLeadId = request.TeamLeadId,
 			IsActive = true
@@ -100,10 +102,33 @@ public sealed class EvrEmployeeRosterService(
 		catch (UniqueConstraintException race) when (race.Is(EvrRosterRules.EmployeeIndex))
 		{
 			// Another request assigned the same employee between the check and the save (EmployeeRosterService.cs:84-90).
+			// A race on UX_EmployeeRosters_EmployeeSystemName_Active (the carried name linked to someone else in between)
+			// is not caught here: it stays the generic 409 "... saved at the same time ... try again", which is true.
 			uow.DiscardChanges();
 			throw new ConflictException(EvrRosterRules.AlreadyAssigned, race);
 		}
 		return ApiResponses.Ok(await DtoAsync(row.EmployeeRosterId, ct), "Employee assigned successfully.");
+	}
+
+	/// <summary>
+	/// Ruling R28: the <c>EmployeeSystemName</c> of the employee's most recent removed assignment (latest
+	/// <c>UpdatedAt ?? CreatedAt</c>, then highest id), or null when they have none, or when an active row now holds that
+	/// name (<c>UX_EmployeeRosters_EmployeeSystemName_Active</c>: one active row per non-null name, case-insensitive), so
+	/// the insert never trips that index.
+	/// </summary>
+	private async Task<string?> CarriedSystemNameAsync(int employeeId, CancellationToken ct)
+	{
+		var name = await executor.FirstOrDefaultAsync(uow.Repository<EmployeeRoster>().Query()
+			.Where(r => r.EmployeeId == employeeId && !r.IsActive)
+			.OrderByDescending(r => r.UpdatedAt ?? r.CreatedAt)
+			.ThenByDescending(r => r.EmployeeRosterId)
+			.Select(r => r.EmployeeSystemName), ct);
+		if (string.IsNullOrEmpty(name)) return null;
+
+		var upper = name.ToUpperInvariant();
+		var held = await uow.Repository<EmployeeRoster>().ExistsAsync(
+			r => r.IsActive && r.EmployeeSystemName != null && r.EmployeeSystemName.ToUpper() == upper, ct);
+		return held ? null : name;
 	}
 
 	public async Task<ApiResponse<EvrEmployeeRosterDto>> UpdateAsync(int employeeRosterId, UpdateEvrEmployeeRosterRequest request,

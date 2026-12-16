@@ -236,6 +236,33 @@ public sealed class EvrRosterServiceTests : IDisposable
 	}
 
 	[Fact]
+	public async Task BR_EVR_007_reassign_after_remove_carries_EmployeeSystemName()
+	{
+		// R28: the SFR3 name link survives Remove from Team then Assign. The most recent removed row wins.
+		_db.Db.Exec("INSERT INTO app.EmployeeRosters (EmployeeId, EmployeeName, EmployeeSystemName, TeamId, IsActive, CreatedBy, CreatedAt) " +
+			$"VALUES ({Agent20}, 'Old', 'old20', {RosterBravo}, 0, 1, '2025-01-01 00:00:00')");
+		await Rosters(s => s.RemoveAsync(_db.RosterIdOf(Agent20)));
+		await Rosters(s => s.AssignAsync(new AssignEvrEmployeeRosterRequest { EmployeeId = Agent20, TeamId = RosterAlpha, TeamLeadId = TlA }));
+
+		Assert.Equal("sys20", _db.Text($"SELECT EmployeeSystemName FROM app.EmployeeRosters WHERE EmployeeId = {Agent20} AND IsActive = 1"));
+		// The removed rows keep theirs.
+		Assert.Equal(2, _db.Scalar($"SELECT COUNT(*) FROM app.EmployeeRosters WHERE EmployeeId = {Agent20} AND IsActive = 0 AND EmployeeSystemName IS NOT NULL"));
+	}
+
+	[Fact]
+	public async Task BR_EVR_007_reassign_leaves_EmployeeSystemName_empty_when_an_active_row_now_holds_it()
+	{
+		// R28 guard: UX_EmployeeRosters_EmployeeSystemName_Active (one active row per name, case-insensitive).
+		await Rosters(s => s.RemoveAsync(_db.RosterIdOf(Agent20)));
+		_db.Db.Exec($"UPDATE app.EmployeeRosters SET EmployeeSystemName = 'SYS20' WHERE EmployeeId = {Agent11} AND IsActive = 1");
+
+		await Rosters(s => s.AssignAsync(new AssignEvrEmployeeRosterRequest { EmployeeId = Agent20, TeamId = RosterAlpha }));
+
+		Assert.Equal(1, _db.Scalar($"SELECT COUNT(*) FROM app.EmployeeRosters WHERE EmployeeId = {Agent20} AND IsActive = 1 AND EmployeeSystemName IS NULL"));
+		Assert.Equal("SYS20", _db.Text($"SELECT EmployeeSystemName FROM app.EmployeeRosters WHERE EmployeeId = {Agent11} AND IsActive = 1"));
+	}
+
+	[Fact]
 	public async Task BR_EVR_007_assigning_to_a_deleted_team_is_409()
 	{
 		_db.Db.RosterTeam(700, "Retired", OtherDepartment, active: false);
@@ -508,12 +535,13 @@ public sealed class EvrRosterServiceTests : IDisposable
 	}
 
 	[Fact]
-	public async Task BR_EVR_007_roster_page_is_scoped_like_BR_EVR_001()
+	public async Task BR_EVR_007_roster_page_needs_a_type_that_reaches_every_trainee()
 	{
-		// Should the read grant ever widen: a Team Lead sees their roster team (and themselves), an Agent nobody.
-		Assert.Equal([TlA, Agent10, Agent11], (await Roster(caller: TlA, codes: TeamLead)).Rows.Select(r => r.EmployeeId).Order());
-		Assert.Empty((await Roster(caller: Agent10, codes: Agent)).Rows);
-		Assert.Empty((await Roster(caller: Hr, codes: HrPersonnel)).Rows);
+		// Ruling R27: Roster reads, like every Team Roster call, need reach All under ScopePolicies.Evr (403 otherwise).
+		await Assert.ThrowsAsync<ForbiddenException>(() => Roster(caller: TlA, codes: TeamLead));
+		await Assert.ThrowsAsync<ForbiddenException>(() => Roster(caller: Agent10, codes: Agent));
+		await Assert.ThrowsAsync<ForbiddenException>(() => Roster(caller: Hr, codes: HrPersonnel));
+		Assert.Contains((await Roster(caller: TlA, codes: OperationsManager)).Rows, r => r.EmployeeId == Agent20);
 	}
 
 	[Theory]

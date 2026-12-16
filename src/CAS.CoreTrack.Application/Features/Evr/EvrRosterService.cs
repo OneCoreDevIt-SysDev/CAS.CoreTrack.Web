@@ -9,8 +9,9 @@ namespace CAS.CoreTrack.Application.Features.Evr;
 /// <summary>
 /// The Roster page (BR-EVR-007; old Persistence/Applications/RosterService.cs and EvrTraineeRepository.GetRosterAsync):
 /// active operations employees with EID, position, department, hire and regularisation dates, and their CURRENT Team
-/// Roster team (ADR 0011 section 6; the old page showed the HRIS team, ruling R13 (bv)). Scoped like BR-EVR-001 through
-/// <see cref="ScopePolicies.Evr"/>: an Agent-only or HR-only caller gets no rows, as on the Tracker.
+/// Roster team (ADR 0011 section 6; the old page showed the HRIS team, ruling R13 (bv)). Like every Team Roster call
+/// (ruling R27), only a caller whose type reaches every trainee under <see cref="ScopePolicies.Evr"/> reads it (Admin,
+/// OM, BPM); anyone else is 403. The rows still pass through the record scope, a no-op for reach All.
 /// </summary>
 public sealed class EvrRosterService(
 	IUnitOfWork uow,
@@ -20,8 +21,8 @@ public sealed class EvrRosterService(
 {
 	public async Task<ApiResponse<List<EvrRosterRowDto>>> ListAsync(EvrRosterFilter filter, CancellationToken ct = default)
 	{
-		// RosterService.cs:20-21: nobody to show for a caller who reaches no one else.
-		if (!await currentUser.ReachesOthersAsync(ct)) return ApiResponses.Ok(new List<EvrRosterRowDto>());
+		// BR-EVR-007 / ruling R27: reads need reach All, as the Team Roster's (EvrAccess.EnsureReachesAllAsync, 403).
+		await currentUser.EnsureReachesAllAsync(ct);
 
 		var query = await scope.ApplyAsync(
 			uow.Repository<VwEvrTraineeEmployee>().Query().Where(EvrRosterLookups.IsRosterPageEmployee),
