@@ -302,6 +302,20 @@ public sealed class EvrSigningServiceTests : IDisposable
 	// ---- Team Violation Reports -------------------------------------------------------------------------------------
 
 	[Fact]
+	public async Task R11_TeamList_HidesCancelledByDefault_AllAndCancelledShowIt()
+	{
+		var issued = _db.Report(Trainee, EvrReportStatus.Issued);
+		var cancelled = _db.Report(Trainee2, EvrReportStatus.Cancelled);
+
+		async Task<int[]> Ids(string? status) => (await Team(TlA, s => s.ListAsync(status))).Data!.Select(r => r.ReportId).Order().ToArray();
+
+		Assert.Equal([issued], await Ids(null));
+		Assert.Equal([issued], await Ids(""));
+		Assert.Equal([issued, cancelled], await Ids("All"));
+		Assert.Equal([cancelled], await Ids(EvrReportStatus.Cancelled));
+	}
+
+	[Fact]
 	public async Task BR_EVR_001_Team_ListsTheLeadsTeamOnly_WithCanSign()
 	{
 		var mine = await SentAsync();
@@ -366,23 +380,35 @@ public sealed class EvrSigningServiceTests : IDisposable
 	}
 
 	[Fact]
-	public async Task BR_ACC_008_EvrHomeRecent_IsScoped_IssuedAndSignedOnly_AndTranslates()
+	public async Task BR_ACC_008_EvrHomeRecent_IsScoped_AllStatuses_ButMyOwnOnlyWhenIssuedOrSigned()
 	{
+		// Ruling R30a: ScopePolicies.Evr over every status; an EVR about the caller only once Issued or Signed (R13 (bt)).
 		var issued = _db.Report(Trainee, EvrReportStatus.Issued);
 		var draft = _db.Report(Trainee, EvrReportStatus.DraftReady);
-		var bravo = _db.Report(OtherTeamTrainee, EvrReportStatus.Issued);
+		var approved = _db.Report(Trainee, EvrReportStatus.Approved);
+		var cancelled = _db.Report(Trainee2, EvrReportStatus.Cancelled);
+		var bravo = _db.Report(OtherTeamTrainee, EvrReportStatus.DraftReady);
+		var leadsOwnDraft = _db.Report(TlA, EvrReportStatus.DraftReady);
 		var signed = await SentAsync(Trainee2);
 		await Signing(TlA, s => s.SignAsHeadAsync(signed, Sign));
 		await Signing(Trainee2, s => s.SignAsTraineeAsync(signed, Sign));
 
-		var lead = await HomeAsync<IRecentActivitySource, IReadOnlyList<RecentActivityRow>>(TlA, s => s.GetRecentAsync(8));
-		var agent = await HomeAsync<IRecentActivitySource, IReadOnlyList<RecentActivityRow>>(Trainee, s => s.GetRecentAsync(8));
+		var lead = await HomeAsync<IRecentActivitySource, IReadOnlyList<RecentActivityRow>>(TlA, s => s.GetRecentAsync(20));
+		var subject = await HomeAsync<IRecentActivitySource, IReadOnlyList<RecentActivityRow>>(Trainee, s => s.GetRecentAsync(20));
+		var admin = await HomeAsync<IRecentActivitySource, IReadOnlyList<RecentActivityRow>>(Admin, s => s.GetRecentAsync(20));
 
-		Assert.Equal([issued, signed], lead.Select(r => r.RecordId).Order());
-		Assert.DoesNotContain(lead, r => r.RecordId == draft || r.RecordId == bravo);
-		var signedRow = lead.Single(r => r.RecordId == signed);
-		Assert.Equal(("signed", (string?)null, "First11 Last11"), (signedRow.Action, signedRow.ActorName, signedRow.SubjectName));
-		Assert.Equal([issued], agent.Select(r => r.RecordId));
-		Assert.Contains(_db.Db.Executor.Sql, sql => sql.Contains("ReportSignatures", StringComparison.Ordinal) || sql.Contains("Reports", StringComparison.Ordinal));
+		// A lead sees a Draft Ready (and every other status) in scope; another team's EVR stays hidden.
+		Assert.Equal([issued, draft, approved, cancelled, signed], lead.Select(r => r.RecordId).Order());
+		Assert.DoesNotContain(lead, r => r.RecordId == bravo || r.RecordId == leadsOwnDraft);
+		Assert.Equal(("signed", (string?)null, "First11 Last11"), lead.Single(r => r.RecordId == signed) is var s ? (s.Action, s.ActorName, s.SubjectName) : default);
+		Assert.Equal(("created", "First1 Last1"), lead.Single(r => r.RecordId == draft) is var d ? (d.Action, d.ActorName) : default);
+		Assert.Equal("approved", lead.Single(r => r.RecordId == approved).Action);
+		Assert.Equal("issued", lead.Single(r => r.RecordId == issued).Action);
+		Assert.Equal("cancelled", lead.Single(r => r.RecordId == cancelled).Action);
+		// The subject of a draft or an approval in progress does not see it; their Issued EVR they do.
+		Assert.Equal([issued], subject.Select(r => r.RecordId));
+		Assert.Contains(admin, r => r.RecordId == bravo || r.RecordId == leadsOwnDraft);
+		// Relational: the scoped, filtered projection ran as SQL on SQLite.
+		Assert.Contains(_db.Db.Executor.Sql, sql => sql.Contains("\"Reports\"", StringComparison.Ordinal));
 	}
 }

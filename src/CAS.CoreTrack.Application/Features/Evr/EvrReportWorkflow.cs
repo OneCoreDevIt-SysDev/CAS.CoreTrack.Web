@@ -101,6 +101,21 @@ internal static class EvrReportAccess
 	public static string? SigningState(this EvrReport report) => EvrSigningState.For(
 		report.Status, report.HasActiveRequest(), report.HasSignature(EvrSignatureRole.Head), report.HasSignature(EvrSignatureRole.Trainee));
 
+	/// <summary>The "All" status filter value: every status, Cancelled included.</summary>
+	public const string AllStatuses = "All";
+
+	/// <summary>
+	/// Ruling R11: lists hide Cancelled by default. Empty = every status but Cancelled; "All" = every status; any other
+	/// value = that status only (so "Cancelled" shows the cancelled ones).
+	/// </summary>
+	public static IQueryable<EvrReport> WithStatus(this IQueryable<EvrReport> query, string? status)
+	{
+		if (string.IsNullOrWhiteSpace(status)) return query.Where(r => r.Status != EvrReportStatus.Cancelled);
+		if (string.Equals(status.Trim(), AllStatuses, StringComparison.OrdinalIgnoreCase)) return query;
+		var wanted = status.Trim();
+		return query.Where(r => r.Status == wanted);
+	}
+
 	public static string EffectiveSanction(this EvrReport report) =>
 		string.IsNullOrWhiteSpace(report.SanctionOverride) ? report.SanctionName : report.SanctionOverride;
 

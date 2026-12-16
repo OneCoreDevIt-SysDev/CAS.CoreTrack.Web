@@ -34,11 +34,7 @@ public sealed class EvrReportService(
 		if (!await currentUser.ReachesOthersAsync(ct)) return ApiResponses.Ok(new List<EvrReportRowDto>());
 
 		var query = await scope.ApplyAsync(uow.Repository<EvrReport>().Query(), ScopePolicies.Evr, r => r.EmployeeId, ct);
-		if (!string.IsNullOrWhiteSpace(filter.Status) && !string.Equals(filter.Status, "All", StringComparison.OrdinalIgnoreCase))
-		{
-			var status = filter.Status.Trim();
-			query = query.Where(r => r.Status == status);
-		}
+		query = query.WithStatus(filter.Status);
 		if (filter.Level is { } level) query = query.Where(r => r.Level == level);
 		if (filter.NeedsReview is { } needsReview) query = query.Where(r => r.NeedsReview == needsReview);
 		if (filter.From is { } from)

@@ -553,7 +553,10 @@ policy filters and counters of the old DTOs, and the scheduled trigger.
 - Application services: `IApplicationSettingsService` (`EvrLevel4AlertRecipients`), `IEmailSender`
   (head and trainee requests, signed copy, Level 4 alert), `IPdfRenderer` (the memo).
 - Portal Home: the "Attendance EVR" module row links to `/trainee-attendance/my-evrs`
-  (`DashboardModuleKeys.Evr`); what it counts is open question (bs).
+  (`DashboardModuleKeys.Evr`); what it counts is open question (bs). Task 2c sources: awaiting = the caller's own
+  Issued EVRs without their trainee signature; Recent activity (ruling R30a) = every status within
+  `ScopePolicies.Evr`, except that an EVR about the caller shows only once Issued or Signed (R13 (bt)); BR-ACC-009
+  already withholds Recent activity from agent-only callers.
 - Plan 12 (hosted jobs): scheduled detection, if wanted (open question (bj)).
 
 ## Known gotchas

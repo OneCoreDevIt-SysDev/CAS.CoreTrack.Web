@@ -288,11 +288,7 @@ public sealed class EvrTeamService(
 		if (!await currentUser.ReachesOthersAsync(ct)) return ApiResponses.Ok(new List<EvrTeamReportDto>());
 		var me = await currentUser.GetEmployeeIdAsync(ct) ?? 0;
 		var query = await scope.ApplyAsync(uow.Repository<EvrReport>().Query(), ScopePolicies.Evr, r => r.EmployeeId, ct);
-		if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "All", StringComparison.OrdinalIgnoreCase))
-		{
-			var wanted = status.Trim();
-			query = query.Where(r => r.Status == wanted);
-		}
+		query = query.WithStatus(status);
 		var reports = await executor.ToListAsync(query.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.ReportId), ct);
 		await EvrReportAccess.AttachSigningAsync(uow, executor, reports, ct);
 		var employeeIds = reports.Select(r => r.EmployeeId).Distinct().ToList();

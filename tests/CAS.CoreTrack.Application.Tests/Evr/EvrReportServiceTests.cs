@@ -392,6 +392,22 @@ public sealed class EvrReportServiceTests : IDisposable
 	// ---- BR-EVR-001: the record scope (R7) ------------------------------------------------------------------------
 
 	[Fact]
+	public async Task R11_List_HidesCancelledByDefault_AllAndCancelledShowIt()
+	{
+		var draft = _db.Report(Trainee, EvrReportStatus.DraftReady);
+		var issued = _db.Report(Trainee2, EvrReportStatus.Issued);
+		var cancelled = _db.Report(OtherTeamTrainee, EvrReportStatus.Cancelled);
+
+		async Task<int[]> Ids(string? status) =>
+			(await As(Admin, s => s.ListAsync(new EvrReportFilter { Status = status }))).Data!.Select(r => r.ReportId).Order().ToArray();
+
+		Assert.Equal([draft, issued], await Ids(null));
+		Assert.Equal([draft, issued], await Ids(" "));
+		Assert.Equal([draft, issued, cancelled], await Ids("All"));
+		Assert.Equal([cancelled], await Ids(EvrReportStatus.Cancelled));
+	}
+
+	[Fact]
 	public async Task BR_EVR_001_List_ScopedByReach_AgentSeesNothing()
 	{
 		var alpha = _db.Report(Trainee, EvrReportStatus.Issued);
