@@ -1,4 +1,4 @@
-import { createBrowserRouter } from "react-router-dom";
+import { Navigate, createBrowserRouter } from "react-router-dom";
 import { DashboardLayout } from "@app/layouts/DashboardLayout";
 import HomePage from "@features/dashboard/pages/HomePage";
 import ComingSoonPage from "@app/pages/ComingSoonPage";
@@ -43,6 +43,17 @@ import OvrEditPage from "@features/violationReports/pages/OvrEditPage";
 import OvrEntryPage from "@features/violationReports/pages/OvrEntryPage";
 import OvrSettingsPage from "@features/violationReports/setup/pages/OvrSettingsPage";
 import Sfr3DashboardPage from "@features/sfr3/pages/Sfr3DashboardPage";
+import AttendanceTrackerPage from "@features/trainee-attendance/pages/AttendanceTrackerPage";
+import TraineeDetailPage from "@features/trainee-attendance/pages/TraineeDetailPage";
+import ViolationReportsPage from "@features/trainee-attendance/pages/ViolationReportsPage";
+import EvrReportDetailPage from "@features/trainee-attendance/pages/EvrReportDetailPage";
+import CertificationSummaryPage from "@features/trainee-attendance/pages/CertificationSummaryPage";
+import RosterPage from "@features/trainee-attendance/pages/RosterPage";
+import TeamRosterPage from "@features/trainee-attendance/pages/TeamRosterPage";
+import TeamViolationReportsPage from "@features/trainee-attendance/pages/TeamViolationReportsPage";
+import MyEvrsPage from "@features/trainee-attendance/pages/MyEvrsPage";
+import EvrSignPage from "@features/trainee-attendance/pages/EvrSignPage";
+import RuleSettingsPage from "@features/trainee-attendance/pages/RuleSettingsPage";
 import { HrModeShell } from "@shared/coretrack/components/HrModeShell";
 
 export const router = createBrowserRouter(
@@ -206,6 +217,56 @@ export const router = createBrowserRouter(
                 {
                   element: <PermissionGuard permission="sfr3.view" />,
                   children: [{ path: ROUTES.sfr3Analytics, element: <Sfr3DashboardPage /> }],
+                },
+                // Trainee Attendance (Plan 09). The Tracker and the Trainee Detail read with evr.view (EvrTraineesController
+                // GET / and GET /{id}); the writes inside check evr.enrol, evr.detect and evr.note. The server also scopes
+                // every row (ScopePolicies.Evr: 404 out of scope; an Agent gets an empty Tracker). Violation Reports and
+                // the EVR detail read with evr.view too (EvrReportsController GET / and GET /{id}); their actions check
+                // evr.approve, evr.edit and evr.note. The Certification Summary reads with evr.view
+                // (EvrCertificationsController GET /); its Recompute checks evr.settings.
+                {
+                  element: <PermissionGuard permission="evr.view" />,
+                  children: [
+                    { path: ROUTES.traineeAttendance, element: <Navigate to={ROUTES.traineeAttendanceTracker} replace /> },
+                    { path: ROUTES.traineeAttendanceTraineeRoot, element: <Navigate to={ROUTES.traineeAttendanceTracker} replace /> },
+                    { path: ROUTES.traineeAttendanceTracker, element: <AttendanceTrackerPage /> },
+                    { path: ROUTES.traineeAttendanceTrainee, element: <TraineeDetailPage /> },
+                    { path: ROUTES.traineeAttendanceViolationReports, element: <ViolationReportsPage /> },
+                    { path: ROUTES.traineeAttendanceReport, element: <EvrReportDetailPage /> },
+                    { path: ROUTES.traineeAttendanceCertification, element: <CertificationSummaryPage /> },
+                  ],
+                },
+                // Roster and Team Roster: every EvrRosterController / EvrRosterTeamsController /
+                // EvrEmployeeRostersController route, reads included, is evr.roster (Admin, OM, BPM; ruling R27), and
+                // the server also requires reach All (403 otherwise).
+                {
+                  element: <PermissionGuard permission="evr.roster" />,
+                  children: [
+                    { path: ROUTES.traineeAttendanceRoster, element: <RosterPage /> },
+                    { path: ROUTES.traineeAttendanceTeamRoster, element: <TeamRosterPage /> },
+                  ],
+                },
+                // Team Violation Reports: every EvrTeamController route is evr.team (the list, the memo, sign-many and
+                // cancel-many). Its View EVR Detail item is offered only with evr.view (the detail's own guard).
+                {
+                  element: <PermissionGuard permission="evr.team" />,
+                  children: [{ path: ROUTES.traineeAttendanceTeamReports, element: <TeamViolationReportsPage /> }],
+                },
+                // My EVRs and the sign page: every EvrSigningController route is evr.acknowledge (GET my, to-sign, {id},
+                // {id}/memo; POST sign-head, sign-trainee). The server answers 404 out of reach and 403 for a non-signer.
+                {
+                  element: <PermissionGuard permission="evr.acknowledge" />,
+                  children: [
+                    { path: ROUTES.traineeAttendanceMyEvrs, element: <MyEvrsPage /> },
+                    { path: ROUTES.traineeAttendanceSignRoot, element: <Navigate to={ROUTES.traineeAttendanceMyEvrs} replace /> },
+                    { path: ROUTES.traineeAttendanceSign, element: <EvrSignPage /> },
+                  ],
+                },
+                // Rule Settings: the Admin page of the menu grant evr.settings (POST api/evr/rule-sets; the server also
+                // requires reach All). Its reads are evr.view, which every evr.settings holder also has.
+                {
+                  element: <PermissionGuard permission="evr.settings" />,
+                  children: [{ path: ROUTES.traineeAttendanceRuleSettings, element: <RuleSettingsPage /> }],
                 },
                 // Dev-only component showcase. `import.meta.env.DEV` is the literal `false` in a
                 // production build, so this branch and its lazy import are dropped from the bundle.

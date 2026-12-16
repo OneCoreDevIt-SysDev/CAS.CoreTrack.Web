@@ -69,6 +69,8 @@ public sealed class Sfr3Db : IDisposable
 
 		public Task<int> SaveChangesAsync(CancellationToken ct = default) => inner.SaveChangesAsync(ct);
 
+		public void DiscardChanges() => inner.DiscardChanges();
+
 		public Task ExecuteInTransactionAsync(Func<Task> action, CancellationToken ct = default)
 		{
 			if (owner.BeforeNextTransaction is { } race)

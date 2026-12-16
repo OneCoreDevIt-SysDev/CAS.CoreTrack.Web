@@ -56,6 +56,8 @@ public sealed class UnitOfWork(CurrentApplicationDbContext db, IUserAccessReposi
 		}
 	}
 
+	public void DiscardChanges() => db.ChangeTracker.Clear();
+
 	public async Task ExecuteInTransactionAsync(Func<Task> action, CancellationToken ct = default)
 	{
 		// The execution strategy owns the retry loop, so the transaction is opened

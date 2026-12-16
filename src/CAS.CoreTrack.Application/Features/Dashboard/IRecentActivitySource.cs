@@ -32,6 +32,9 @@ public sealed record RecentActivityRow
 /// A module's Recent activity rows (BR-ACC-008). One per module; found by the assembly scan
 /// (<see cref="DashboardSourceRegistration"/>). Subclass <see cref="RecentActivitySource{T}"/>
 /// rather than implementing this directly: the base is where the record scope is applied.
+/// The one exception is <c>EvrRecentSource</c> (Trainee Attendance): it needs the caller's employee id, which the
+/// base class's synchronous <c>Query()</c> cannot await, so it repeats the base's scope-then-order flow itself and
+/// must be changed together with <see cref="RecentActivitySource{T}"/>.
 /// </summary>
 public interface IRecentActivitySource
 {

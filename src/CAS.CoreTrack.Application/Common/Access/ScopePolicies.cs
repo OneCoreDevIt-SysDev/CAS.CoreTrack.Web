@@ -2,7 +2,8 @@ using static CAS.CoreTrack.Application.Common.Access.AccessTypeCodes;
 
 namespace CAS.CoreTrack.Application.Common.Access;
 
-/// <summary>The record-scope policies, one per RBAC matrix (ADR 0006). Later plans add EVR.</summary>
+/// <summary>The record-scope policies, one per RBAC matrix (ADR 0006): employee records, Performance Evaluation,
+/// Policies, SFR3 and Trainee Attendance (EVR).</summary>
 public static class ScopePolicies
 {
 	/// <summary>
@@ -113,5 +114,49 @@ public static class ScopePolicies
 			[TeamLead] = RecordReach.None,
 			[Agent] = RecordReach.None
 		}
+	};
+
+	/// <summary>
+	/// Trainee Attendance (Plan 09 ruling R7, BR-EVR-001): which trainees (enrolments, level events, certification
+	/// summaries) and EVRs a caller reaches. The subject is the trainee (<c>EmployeeId</c>). WHAT a caller may do is
+	/// decided by the action permission first (<c>evr.*</c>, 403 when missing); this policy then answers 404 for a record
+	/// outside the caller's reach, refuses every write by a read-only type and refuses any action about yourself (409).
+	/// Writes go through <c>EnsureCanEditAsync</c> (the EVR "edit" types are every type that holds an <c>evr.*</c> write
+	/// grant; the permission picks the action). No senior-staff overlay: BR-EVR-001 has none, and trainees are not
+	/// senior staff. No delete types: nothing in the module is deleted (BR-EVR-008). An Agent reaches only themselves;
+	/// which of their own records they see (Issued and Signed EVRs only, no Tracker row) is the services' rule
+	/// (open question (bt)).
+	/// </summary>
+	public static readonly ScopePolicy Evr = new()
+	{
+		Reach = new Dictionary<string, RecordReach>
+		{
+			// BR-EVR-001: Admin, OM and BPM reach every trainee and EVR (OM and BPM every department, open question (bn)).
+			[Admin] = RecordReach.All,
+			[OperationsManager] = RecordReach.All,
+			[BusinessProcessManager] = RecordReach.All,
+			// BR-EVR-001 / R7 say HR reaches all, view only (open question (bm)). Decision #2 = D2 gives HR no evr.* grant,
+			// and SEC M2 (ScopePolicyTests) keeps HR at None outside Performance Evaluation: every HR-list login holds
+			// HR_PERSONNEL, so All here would open every trainee to an HR-list TL. Widen to RecordReach.All together with
+			// the grant and that test when (bm) is answered; HR stays read-only (ReadOnlyTypes below) either way.
+			[HrPersonnel] = RecordReach.None,
+			// BR-EVR-001 / R13 (bv): "their team" is the Team Roster team reach (effective lead), not the HRIS team. The
+			// old module treated Department Lead, STL and TL alike as one team (EvrAccess.cs:27, 43-44).
+			[DepartmentLead] = RecordReach.Team,
+			[SeniorTeamLead] = RecordReach.Team,
+			[TeamLead] = RecordReach.Team,
+			// BR-EVR-001: an Agent reaches EVRs about themselves only.
+			[Agent] = RecordReach.Own
+		},
+		// BR-EVR-001: HR Personnel is view only wherever it reaches.
+		ReadOnlyTypes = ScopePolicy.Types(HrPersonnel),
+		// BR-ACC-004: nobody enrols, removes, extends, remarks on or acts as approver or head on their own record.
+		NoSelfRecords = true,
+		// BR-EVR-001: only evr.enrol holders (Admin, OM, BPM) add a trainee.
+		CreateTypes = ScopePolicy.Types(Admin, OperationsManager, BusinessProcessManager),
+		// BR-EVR-001: every type with an evr.* write grant on a trainee or EVR it reaches (evr.enrol / detect / edit /
+		// approve: Admin, OM, BPM; evr.note / evr.team: Admin, DL, STL, TL). The grant decides the action.
+		EditUntilSignedTypes = ScopePolicy.Types(Admin, OperationsManager, BusinessProcessManager,
+			DepartmentLead, SeniorTeamLead, TeamLead)
 	};
 }

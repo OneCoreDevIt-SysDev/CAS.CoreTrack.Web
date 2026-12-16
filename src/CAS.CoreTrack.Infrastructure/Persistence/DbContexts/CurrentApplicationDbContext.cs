@@ -1,6 +1,7 @@
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.App;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Cch;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Fmg;
+using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Evr;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Ovr;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Pev;
 using CAS.CoreTrack.Domain.Entities.CurrentApplication.Tables.Pip;
@@ -110,6 +111,23 @@ public class CurrentApplicationDbContext(DbContextOptions<CurrentApplicationDbCo
 	public DbSet<Sfr3ImportBatch> Sfr3ImportBatches => Set<Sfr3ImportBatch>();
 	public DbSet<PerformanceMetric> PerformanceMetrics => Set<PerformanceMetric>();
 	public DbSet<ScorecardAggregate> ScorecardAggregates => Set<ScorecardAggregate>();
+
+	// Trainee attendance (evr schema, references/database/Current/evr_tables.sql).
+	public DbSet<EvrRuleSet> EvrRuleSets => Set<EvrRuleSet>();
+	public DbSet<EvrRuleLevel> EvrRuleLevels => Set<EvrRuleLevel>();
+	public DbSet<EvrDepartmentRuleSetMap> EvrDepartmentRuleSetMaps => Set<EvrDepartmentRuleSetMap>();
+	public DbSet<EvrDetectionRun> EvrDetectionRuns => Set<EvrDetectionRun>();
+	public DbSet<EvrEnrolment> EvrEnrolments => Set<EvrEnrolment>();
+	public DbSet<EvrTraineeStatus> EvrTraineeStatuses => Set<EvrTraineeStatus>();
+	public DbSet<EvrTraineeRemark> EvrTraineeRemarks => Set<EvrTraineeRemark>();
+	public DbSet<EvrOccurrence> EvrOccurrences => Set<EvrOccurrence>();
+	public DbSet<EvrLevelEvent> EvrLevelEvents => Set<EvrLevelEvent>();
+	public DbSet<EvrReport> EvrReports => Set<EvrReport>();
+	public DbSet<EvrSigningRequest> EvrSigningRequests => Set<EvrSigningRequest>();
+	public DbSet<EvrReportSignature> EvrReportSignatures => Set<EvrReportSignature>();
+	public DbSet<EvrReportNote> EvrReportNotes => Set<EvrReportNote>();
+	public DbSet<EvrCertificationSummary> EvrCertificationSummaries => Set<EvrCertificationSummary>();
+	public DbSet<EvrHistory> EvrHistories => Set<EvrHistory>();
 
 	// Read-only HRIS views as deployed on the dev server (references/database/Current/app_views.sql).
 	public DbSet<VwEvrTraineeEmployee> VwEvrTraineeEmployees => Set<VwEvrTraineeEmployee>();

@@ -51,6 +51,33 @@ export const ROUTES = {
   fileManager: "/file-manager",
   /** SFR3 Analytic Dashboard (Plan 08): one page, the tab in `?tab=`. The menu row already exists. */
   sfr3Analytics: "/sfr3-analytics",
+  /**
+   * Trainee Attendance (Plan 09). The menu rows already exist (App_Menus_And_Grants.sql). The group path and the bare
+   * `/trainee` segment redirect to the Tracker, so their breadcrumbs lead somewhere. The Trainee Detail path is fixed by
+   * ruling R21 (the Level 4 alert email links to it).
+   */
+  traineeAttendance: "/trainee-attendance",
+  traineeAttendanceTracker: "/trainee-attendance/tracker",
+  traineeAttendanceTraineeRoot: "/trainee-attendance/trainee",
+  traineeAttendanceTrainee: "/trainee-attendance/trainee/:enrolmentId",
+  /** Fixed by the Signed notice e-mail (EvrSigningEmail.ReportsPath). The EVR detail sits under it. */
+  traineeAttendanceViolationReports: "/trainee-attendance/violation-reports",
+  traineeAttendanceReport: "/trainee-attendance/violation-reports/:reportId",
+  /** Certification Summary (evr.view), Roster and Team Roster (evr.roster); the menu rows already exist. */
+  traineeAttendanceCertification: "/trainee-attendance/certification-summary",
+  traineeAttendanceRoster: "/trainee-attendance/roster",
+  traineeAttendanceTeamRoster: "/trainee-attendance/team-roster",
+  /** Team Violation Reports (evr.team) and Rule Settings (evr.settings); the menu rows already exist. */
+  traineeAttendanceTeamReports: "/trainee-attendance/team-violation-reports",
+  traineeAttendanceRuleSettings: "/trainee-attendance/rule-settings",
+  /** My EVRs (evr.acknowledge): fixed by DashboardModuleCatalog (Home's Attendance EVR row links to it). */
+  traineeAttendanceMyEvrs: "/trainee-attendance/my-evrs",
+  /**
+   * The EVR sign page for the head and the trainee, fixed by the signing e-mails (EvrSigningEmail.SignPagePath). The bare
+   * `/sign` segment redirects to My EVRs, so its breadcrumb leads somewhere.
+   */
+  traineeAttendanceSignRoot: "/trainee-attendance/sign",
+  traineeAttendanceSign: "/trainee-attendance/sign/:reportId",
   unauthorized: "/unauthorized",
 } as const;
 
@@ -83,4 +110,17 @@ export const ROUTE_TITLES: Record<string, string> = {
   "/policies/my-records": "Policy Documents",
   "/file-manager": "File Manager",
   "/sfr3-analytics": "SFR3 Analytic Dashboard",
+  "/trainee-attendance": "Trainee Attendance",
+  "/trainee-attendance/tracker": "Attendance Tracker",
+  // The Trainee Detail's crumb: /trainee-attendance/trainee redirects to the Tracker.
+  "/trainee-attendance/trainee": "Attendance Tracker",
+  "/trainee-attendance/violation-reports": "Violation Reports",
+  "/trainee-attendance/certification-summary": "Certification Summary",
+  "/trainee-attendance/roster": "Roster",
+  "/trainee-attendance/team-roster": "Team Roster",
+  "/trainee-attendance/team-violation-reports": "Team Violation Reports",
+  "/trainee-attendance/rule-settings": "Rule Settings",
+  "/trainee-attendance/my-evrs": "My EVRs",
+  // The sign page's crumb: /trainee-attendance/sign redirects to My EVRs.
+  "/trainee-attendance/sign": "My EVRs",
 };

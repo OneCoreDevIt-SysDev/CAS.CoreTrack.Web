@@ -37,6 +37,8 @@ export const MOCK_ROLE_PERMISSIONS = {
     "policy.view", "policy.create", "policy.edit", "policy.delete", "policy.sign", "policy.acknowledge",
     "filemanager.view", "filemanager.create", "filemanager.edit", "filemanager.delete",
     "sfr3.view", "sfr3.create",
+    "evr.view", "evr.enrol", "evr.detect", "evr.edit", "evr.approve", "evr.note", "evr.team", "evr.roster", "evr.settings",
+    "evr.acknowledge",
   ],
   readonly: ["systemsettings.view"],
   hr: ["global.view", "performanceevaluation.view"],
@@ -112,7 +114,8 @@ export const mockPreviewUser: Record<
   { accessTypes: string[]; accessType: string; permissions: string[]; preview: PreviewCode }
 > = {
   // Grants per App_Menus_And_Grants.sql: Agent views and acknowledges scorecards, evaluations, coaching logs, PIPs
-  // and policy documents. HR holds no scorecard.*, coaching.*, pip.* or policy.* code (decision D2), though the seed
+  // and policy documents, and holds evr.view and evr.acknowledge (My EVRs). HR holds no scorecard.*, coaching.*, pip.*,
+  // policy.* or evr.* code (decision D2, ruling R13 (bm)), though the seed
   // grants it those My Records menu rows, and only performanceevaluation.view.
   AGENT: {
     accessTypes: ["AGENT"],
@@ -120,7 +123,7 @@ export const mockPreviewUser: Record<
     permissions: [
       "global.view", "scorecard.view", "scorecard.acknowledge", "performanceevaluation.view", "performanceevaluation.acknowledge",
       "coaching.view", "coaching.acknowledge", "pip.view", "pip.acknowledge", "ovr.view", "ovr.acknowledge",
-      "policy.view", "policy.acknowledge",
+      "policy.view", "policy.acknowledge", "evr.view", "evr.acknowledge",
     ],
     preview: "AGENT",
   },
