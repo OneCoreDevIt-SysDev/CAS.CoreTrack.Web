@@ -114,7 +114,8 @@ public sealed class EvrDetectionService(
 			{
 				try
 				{
-					var outcome = await ProcessTraineeAsync(enrolmentId, runId, actor, today, catalogue, work);
+					// Null: the trainee was removed (or finalised) after the run took its list; nothing was written.
+					if (await ProcessTraineeAsync(enrolmentId, runId, actor, today, catalogue, work) is not { } outcome) continue;
 					processed++;
 					if (outcome.Finalised) finalised++;
 					created += outcome.EventsCreated;
@@ -171,6 +172,8 @@ public sealed class EvrDetectionService(
 			await new EvrLevel4AlertSender(uow, executor, clock, settings, email, emailTemplate, links, logger).SendPendingAsync(work);
 		}
 
+		// Ruling R26: 200 with the run even when it Failed (the old portal answered 500). The run row is a real result;
+		// the client branches on run.Status (Completed, CompletedWithErrors, Failed).
 		var message = failed
 			? "Detection run failed."
 			: $"Detection finished: {processed} trainee(s), {created} new level event(s), {finalised} finalised.";
@@ -294,13 +297,16 @@ public sealed class EvrDetectionService(
 
 	// ---- One trainee (old EvrDetectionService.ProcessTraineeAsync) ---------------------------------------------------
 
-	private async Task<TraineeOutcome> ProcessTraineeAsync(
+	private async Task<TraineeOutcome?> ProcessTraineeAsync(
 		int enrolmentId, int runId, int actor, DateOnly today, EvrRuleCatalogue catalogue, CancellationToken ct)
 	{
 		// Two tracked loads (occurrences; then events, EVRs and status) instead of one cartesian join.
 		var enrolments = uow.Repository<EvrEnrolment>();
 		var enrolment = await enrolments.GetTrackedAsync(e => e.EnrolmentId == enrolmentId, ct, e => e.Occurrences)
 			?? throw new InvalidOperationException("Enrolment not found.");
+		// BR-EVR-008 (old EvrDetectionService.cs:205): the run listed Active enrolments before this load; one removed
+		// (Excluded) or finalised since is skipped, not processed, and not counted.
+		if (enrolment.Status != EvrEnrolmentStatus.Active) return null;
 		await enrolments.GetTrackedAsync(e => e.EnrolmentId == enrolmentId, ct, e => e.LevelEvents, e => e.Reports, e => e.TraineeStatus!);
 
 		var ruleSet = catalogue.Get(enrolment.RuleSetId);

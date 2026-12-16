@@ -85,3 +85,26 @@ public sealed class RecomputeEvrCertificationRequestValidator : AbstractValidato
 			.WithMessage(EvrMessages.ReasonTooLong);
 	}
 }
+
+/// <summary>
+/// The column bounds of a new rule set's levels (evr.RuleLevels: SanctionName NVARCHAR(200), CertificationEffectText
+/// NVARCHAR(1000)), so an over-long text is a 400 on its field, not a failed save. The rules themselves (levels 1-4,
+/// increasing bounds, scores, effective date) are BR-EVR-006's <see cref="EvrRuleSetValidator"/>, run by the service
+/// because it reads "today".
+/// </summary>
+public sealed class CreateEvrRuleSetRequestValidator : AbstractValidator<CreateEvrRuleSetRequest>
+{
+	public const int MaxSanctionNameLength = 200;
+	public const int MaxCertificationEffectTextLength = 1000;
+
+	public CreateEvrRuleSetRequestValidator()
+	{
+		RuleForEach(x => x.Levels).ChildRules(level =>
+		{
+			level.RuleFor(l => l.SanctionName).Must(s => s is null || s.Trim().Length <= MaxSanctionNameLength)
+				.WithMessage($"The sanction name is limited to {MaxSanctionNameLength} characters.");
+			level.RuleFor(l => l.CertificationEffectText).Must(s => s is null || s.Trim().Length <= MaxCertificationEffectTextLength)
+				.WithMessage($"The certification effect text is limited to {MaxCertificationEffectTextLength} characters.");
+		});
+	}
+}

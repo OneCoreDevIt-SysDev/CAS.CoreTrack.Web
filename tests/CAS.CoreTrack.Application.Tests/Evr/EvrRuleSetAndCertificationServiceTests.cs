@@ -141,4 +141,24 @@ public sealed class EvrRuleSetAndCertificationServiceTests : IDisposable
 		await Assert.ThrowsAsync<ForbiddenException>(() => _db.As<IEvrCertificationService, EvrCertificationDetailDto>(TlA,
 			async s => (await s.RecomputeAsync(enrolment, new RecomputeEvrCertificationRequest { Reason = "r" })).Data!));
 	}
+
+	// BR-EVR-006 (Task 2b fix round 1): the level texts are bounded by their columns, a 400 on the field.
+	[Fact]
+	public void BR_EVR_006_Create_OverlongLevelTexts_AreRefusedOnTheField()
+	{
+		var request = V2(_db.Today);
+		var levels = request.Levels!.ToList();
+		levels[0] = levels[0] with { SanctionName = new string('s', 201) };
+		levels[1] = levels[1] with { CertificationEffectText = new string('c', 1001) };
+
+		var result = new CreateEvrRuleSetRequestValidator().Validate(request with { Levels = levels });
+
+		Assert.Equal(
+			["Levels[0].SanctionName", "Levels[1].CertificationEffectText"],
+			result.Errors.Select(e => e.PropertyName).Order(StringComparer.Ordinal));
+		Assert.True(new CreateEvrRuleSetRequestValidator().Validate(V2(_db.Today) with
+		{
+			Levels = [.. V2(_db.Today).Levels!.Select(l => l with { SanctionName = new string('s', 200), CertificationEffectText = new string('c', 1000) })]
+		}).IsValid);
+	}
 }

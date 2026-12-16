@@ -441,4 +441,69 @@ public sealed class EvrDetectionServiceTests : IDisposable
 
 		Assert.Empty(_db.Db.Email.Sent);
 	}
+
+	// ---- Task 2b fix round 1 ------------------------------------------------------------------------------------
+
+	// BR-EVR-008 (old EvrDetectionService.cs:205): a trainee removed while the run is under way is skipped, even
+	// though the run listed them before the removal.
+	[Fact]
+	public async Task BR_EVR_008_ExcludedDuringARun_IsSkipped()
+	{
+		await _db.RunAsync(); // enrols the three trainees
+		var last = (int)_db.Scalar("SELECT MAX(EnrolmentId) FROM evr.Enrolments");
+		var employee = (int)_db.Scalar($"SELECT EmployeeId FROM evr.Enrolments WHERE EnrolmentId = {last}");
+		_db.Absent(employee, Nov(10));
+		// The run's first save inserts the run row; the second is the first trainee's. The last-listed trainee is
+		// removed then: after the run took its list, before that trainee is processed.
+		_db.Db.BeforeNextSave = () =>
+		{
+			_db.Db.BeforeNextSave = () =>
+			{
+				_db.Db.Exec($"UPDATE evr.Enrolments SET Status = 'Excluded' WHERE EnrolmentId = {last}");
+				return Task.CompletedTask;
+			};
+			return Task.CompletedTask;
+		};
+
+		var run = await _db.RunAsync();
+
+		Assert.Equal(EvrDetectionRunStatus.Completed, run.Status);
+		Assert.Equal(2, run.TraineesProcessed);
+		Assert.Equal(0, run.EventsCreated);
+		Assert.Equal(0, _db.Count("Occurrences", $"EnrolmentId = {last}"));
+		Assert.Equal(0, _db.Count("LevelEvents", $"EnrolmentId = {last}"));
+		Assert.Equal(0, _db.Count("Reports", $"EnrolmentId = {last}"));
+		Assert.Equal("Excluded", _db.Text($"SELECT Status FROM evr.Enrolments WHERE EnrolmentId = {last}"));
+	}
+
+	// BR-EVR-003: one save per trainee. A refused save loses only that trainee's changes (IUnitOfWork.DiscardChanges),
+	// and the next trainee's save does not send them again.
+	[Fact]
+	public async Task BR_EVR_003_OneTraineesRefusedSave_LeavesTheOthersSaved()
+	{
+		await _db.RunAsync(); // enrols the three trainees
+		var first = (int)_db.Scalar("SELECT MIN(EnrolmentId) FROM evr.Enrolments");
+		var failing = (int)_db.Scalar($"SELECT EmployeeId FROM evr.Enrolments WHERE EnrolmentId = {first}");
+		var other = new[] { Trainee, Trainee2, OtherTeamTrainee }.First(e => e != failing);
+		_db.Absent(failing, Nov(10));
+		_db.Absent(other, Nov(10));
+		_db.Db.Exec($"CREATE TRIGGER evr.RefuseOccurrence BEFORE INSERT ON Occurrences WHEN NEW.EnrolmentId = {first} " +
+			"BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+
+		var run = await _db.RunAsync();
+
+		Assert.Equal(EvrDetectionRunStatus.CompletedWithErrors, run.Status);
+		Assert.Contains(run.Errors, e => e.StartsWith($"Enrolment {first}: ", StringComparison.Ordinal));
+		Assert.Equal(2, run.TraineesProcessed);
+		// Nothing of the refused trainee was saved: no occurrence, event, EVR or counter change.
+		Assert.Equal(0, _db.Count("Occurrences", $"EnrolmentId = {first}"));
+		Assert.Equal(0, _db.Count("LevelEvents", $"EnrolmentId = {first}"));
+		Assert.Equal(0, _db.Count("Reports", $"EnrolmentId = {first}"));
+		Assert.Equal(0, _db.Scalar($"SELECT AbsenceCount FROM evr.TraineeStatuses WHERE EnrolmentId = {first}"));
+		// The next trainee saved in full.
+		var saved = _db.EnrolmentOf(other);
+		Assert.Equal(1, _db.Count("Occurrences", $"EnrolmentId = {saved}"));
+		Assert.Equal(1, _db.Count("LevelEvents", $"EnrolmentId = {saved}"));
+		Assert.Equal(1, _db.Count("Reports", $"EnrolmentId = {saved}"));
+	}
 }
