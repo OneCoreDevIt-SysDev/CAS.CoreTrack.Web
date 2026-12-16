@@ -16,6 +16,7 @@ public class EvrDetectionController(IEvrDetectionService detection) : ApiControl
 {
 	/// <summary>Runs detection now (TriggerType Manual); the end is clamped to the last settled day.</summary>
 	[HttpPost("run")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Detect)]
 	public async Task<ActionResult<ApiResponse<EvrDetectionRunDto>>> Run([FromBody] RunEvrDetectionRequest request, CancellationToken ct) =>
 		Ok(await detection.RunAsync(request, ct));

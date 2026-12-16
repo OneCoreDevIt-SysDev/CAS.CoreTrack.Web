@@ -38,11 +38,13 @@ public class EvrRosterTeamsController(IEvrRosterTeamService teams) : ApiControll
 		Ok(await teams.GetByIdAsync(id, ct));
 
 	[HttpPost]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Roster)]
 	public async Task<ActionResult<ApiResponse<EvrRosterTeamDto>>> Create([FromBody] SaveEvrRosterTeamRequest request, CancellationToken ct) =>
 		Ok(await teams.CreateAsync(request, ct));
 
 	[HttpPut("{id:int}")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Roster)]
 	public async Task<ActionResult<ApiResponse<EvrRosterTeamDto>>> Update(int id, [FromBody] SaveEvrRosterTeamRequest request, CancellationToken ct) =>
 		Ok(await teams.UpdateAsync(id, request, ct));

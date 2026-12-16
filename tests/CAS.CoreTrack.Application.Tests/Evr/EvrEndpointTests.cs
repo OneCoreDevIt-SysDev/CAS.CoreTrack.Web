@@ -135,6 +135,24 @@ public sealed class EvrEndpointTests
 			|| a.Action.GetCustomAttributes<HttpPatchAttribute>().Any());
 	}
 
+	// R38 (SEC M2): every EVR write is held to 1 MB (the PIP acknowledge precedent, SEC I2): a signature image is at most
+	// 500 KB, so the largest real body fits; the roster controllers under api/evr are included.
+	[Fact]
+	public void R38_every_evr_write_has_a_1MB_request_limit()
+	{
+		var writes = typeof(EvrTraineesController).Assembly.GetTypes()
+			.Where(t => t is { IsClass: true, IsAbstract: false } && t.Name.StartsWith("Evr", StringComparison.Ordinal)
+				&& t.Name.EndsWith("Controller", StringComparison.Ordinal))
+			.SelectMany(c => c.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
+			.Where(m => m.GetCustomAttributes<HttpMethodAttribute>().SelectMany(h => h.HttpMethods).Any(v => v is "POST" or "PUT"))
+			.ToList();
+
+		Assert.True(writes.Count >= 30, writes.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+		var unlimited = writes.Where(m => m.GetCustomAttribute<RequestSizeLimitAttribute>() is null).Select(m => $"{m.DeclaringType!.Name}.{m.Name}");
+		Assert.Empty(unlimited);
+		Assert.Equal(1_000_000, EvrReportsController.WriteRequestLimit);
+	}
+
 	[Fact]
 	public void ADR_0007_no_action_writes_during_a_role_preview()
 	{

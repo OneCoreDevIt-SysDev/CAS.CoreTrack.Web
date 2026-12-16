@@ -38,12 +38,14 @@ public class EvrEmployeeRostersController(IEvrEmployeeRosterService rosters) : A
 
 	/// <summary>Assign to Team.</summary>
 	[HttpPost]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Roster)]
 	public async Task<ActionResult<ApiResponse<EvrEmployeeRosterDto>>> Assign([FromBody] AssignEvrEmployeeRosterRequest request, CancellationToken ct) =>
 		Ok(await rosters.AssignAsync(request, ct));
 
 	/// <summary>Edit Assignment: team and team lead only; the employee is fixed.</summary>
 	[HttpPut("{id:int}")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Roster)]
 	public async Task<ActionResult<ApiResponse<EvrEmployeeRosterDto>>> Update(int id, [FromBody] UpdateEvrEmployeeRosterRequest request, CancellationToken ct) =>
 		Ok(await rosters.UpdateAsync(id, request, ct));

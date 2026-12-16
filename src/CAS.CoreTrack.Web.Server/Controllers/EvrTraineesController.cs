@@ -45,24 +45,28 @@ public class EvrTraineesController(IEvrTraineeService trainees) : ApiControllerB
 
 	/// <summary>Add a trainee (manual enrolment), or reinstate an Excluded one with the same start date.</summary>
 	[HttpPost]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Enrol)]
 	public async Task<ActionResult<ApiResponse<EvrEnrolmentResultDto>>> Enrol([FromBody] EnrolEvrTraineeRequest request, CancellationToken ct) =>
 		Ok(await trainees.EnrolAsync(request, ct));
 
 	/// <summary>Remove from the Tracker: Status Excluded, Pending level events Withdrawn (BR-EVR-008).</summary>
 	[HttpPut("{id:int}/exclude")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Enrol)]
 	public async Task<ActionResult<ApiResponse>> Exclude(int id, [FromBody] ExcludeEvrTraineeRequest request, CancellationToken ct) =>
 		Ok(await trainees.ExcludeAsync(id, request, ct));
 
 	/// <summary>Extend training by 1 to 90 days.</summary>
 	[HttpPut("{id:int}/extend")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Enrol)]
 	public async Task<ActionResult<ApiResponse>> Extend(int id, [FromBody] ExtendEvrTraineeRequest request, CancellationToken ct) =>
 		Ok(await trainees.ExtendAsync(id, request, ct));
 
 	/// <summary>Add a trainee remark.</summary>
 	[HttpPost("{id:int}/remarks")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Note)]
 	public async Task<ActionResult<ApiResponse<EvrTraineeRemarkDto>>> AddRemark(int id, [FromBody] AddEvrRemarkRequest request, CancellationToken ct) =>
 		Ok(await trainees.AddRemarkAsync(id, request, ct));

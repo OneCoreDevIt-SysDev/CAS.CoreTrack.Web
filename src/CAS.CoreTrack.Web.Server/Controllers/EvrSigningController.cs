@@ -47,12 +47,14 @@ public class EvrSigningController(IEvrSigningService signing) : ApiControllerBas
 	}
 
 	[HttpPost("{id:int}/sign-head")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Acknowledge)]
 	public async Task<ActionResult<ApiResponse>> SignAsHead(int id, SignEvrRequest request, CancellationToken ct) =>
 		Ok(await signing.SignAsHeadAsync(id, request, ct));
 
 	/// <summary>The trainee's acknowledgement (optional explanation, at most 2,000 characters); the EVR becomes Signed.</summary>
 	[HttpPost("{id:int}/sign-trainee")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Acknowledge)]
 	public async Task<ActionResult<ApiResponse>> SignAsTrainee(int id, SignEvrRequest request, CancellationToken ct) =>
 		Ok(await signing.SignAsTraineeAsync(id, request, ct));

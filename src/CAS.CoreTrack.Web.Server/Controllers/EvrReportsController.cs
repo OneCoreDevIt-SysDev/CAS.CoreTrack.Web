@@ -16,6 +16,12 @@ namespace CAS.CoreTrack.Web.Server.Controllers;
 [Route("api/evr/reports")]
 public class EvrReportsController(IEvrReportService reports, IEvrSigningRequestService signing) : ApiControllerBase
 {
+	/// <summary>
+	/// R38 (SEC M2): the body limit of every EVR write (the PIP acknowledge precedent, SECURITY-NOTES Plan 05 I2). The
+	/// largest real body is a signature image (at most 500 KB), so 1 MB fits; a Cc list of 100,000 addresses does not.
+	/// </summary>
+	public const long WriteRequestLimit = 1_000_000;
+
 	/// <summary>The Violation Reports list (filters: status, level, department, roster team, created range, flagged, signing state).</summary>
 	[HttpGet]
 	[NoStore]
@@ -32,50 +38,59 @@ public class EvrReportsController(IEvrReportService reports, IEvrSigningRequestS
 
 	/// <summary>Raise a manual EVR (a Draft Ready with a DRAFT- code).</summary>
 	[HttpPost]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Edit)]
 	public async Task<ActionResult<ApiResponse<EvrManualResultDto>>> CreateManual(CreateManualEvrRequest request, CancellationToken ct) =>
 		Ok(await reports.CreateManualAsync(request, ct));
 
 	/// <summary>Set or clear the sanction / policy basis override of a Draft Ready EVR.</summary>
 	[HttpPut("{id:int}/override")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Edit)]
 	public async Task<ActionResult<ApiResponse>> Override(int id, OverrideEvrRequest request, CancellationToken ct) =>
 		Ok(await reports.OverrideAsync(id, request, ct));
 
 	[HttpPost("{id:int}/notes")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Note)]
 	public async Task<ActionResult<ApiResponse<EvrReportNoteDto>>> AddNote(int id, AddEvrNoteRequest request, CancellationToken ct) =>
 		Ok(await reports.AddNoteAsync(id, request, ct));
 
 	/// <summary>BR-EVR-004: approve with the Approver signature; the first approval assigns the EVR- number.</summary>
 	[HttpPost("{id:int}/approve")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Approve)]
 	public async Task<ActionResult<ApiResponse>> Approve(int id, ApproveEvrRequest request, CancellationToken ct) =>
 		Ok(await reports.ApproveAsync(id, request, ct));
 
 	/// <summary>Approve up to 10 with one signature; always 200 with each item's outcome.</summary>
 	[HttpPost("approve-many")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Approve)]
 	public async Task<ActionResult<ApiResponse<EvrBulkResultDto>>> ApproveMany(ApproveManyEvrRequest request, CancellationToken ct) =>
 		Ok(await reports.ApproveManyAsync(request, ct));
 
 	[HttpPost("{id:int}/issue")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Approve)]
 	public async Task<ActionResult<ApiResponse>> Issue(int id, CancellationToken ct) =>
 		Ok(await reports.IssueAsync(id, ct));
 
 	[HttpPost("{id:int}/revert")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Approve)]
 	public async Task<ActionResult<ApiResponse>> Revert(int id, EvrReasonRequest request, CancellationToken ct) =>
 		Ok(await reports.RevertAsync(id, request, ct));
 
 	[HttpPost("{id:int}/cancel")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Approve)]
 	public async Task<ActionResult<ApiResponse>> Cancel(int id, EvrReasonRequest request, CancellationToken ct) =>
 		Ok(await reports.CancelAsync(id, request, ct));
 
 	/// <summary>BR-EVR-003: clear the review flag of an Approved, Issued or Signed EVR.</summary>
 	[HttpPost("{id:int}/mark-reviewed")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Edit)]
 	public async Task<ActionResult<ApiResponse>> MarkReviewed(int id, EvrReasonRequest request, CancellationToken ct) =>
 		Ok(await reports.MarkReviewedAsync(id, request, ct));
@@ -93,6 +108,7 @@ public class EvrReportsController(IEvrReportService reports, IEvrSigningRequestS
 
 	/// <summary>Render the memo again and record whether it rendered (Issue needs MemoStatus Generated).</summary>
 	[HttpPost("{id:int}/memo/regenerate")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Edit)]
 	public async Task<ActionResult<ApiResponse<EvrMemoStateDto>>> RegenerateMemo(int id, CancellationToken ct) =>
 		Ok(await reports.RegenerateMemoAsync(id, ct));
@@ -101,18 +117,21 @@ public class EvrReportsController(IEvrReportService reports, IEvrSigningRequestS
 
 	/// <summary>Send an Issued EVR to its head (the default head unless one is chosen), with optional Cc.</summary>
 	[HttpPost("{id:int}/signing/send")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Edit)]
 	public async Task<ActionResult<ApiResponse>> Send(int id, SendEvrForSigningRequest request, CancellationToken ct) =>
 		Ok(await signing.SendAsync(id, request, ct));
 
 	/// <summary>Send up to 10 to their default heads; always 200 with each item's outcome.</summary>
 	[HttpPost("signing/send-many")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Edit)]
 	public async Task<ActionResult<ApiResponse<EvrBulkResultDto>>> SendMany(SendManyEvrForSigningRequest request, CancellationToken ct) =>
 		Ok(await signing.SendManyAsync(request, ct));
 
 	/// <summary>The default head and the blocker (if any) of 1 to 50 EVRs, before a send.</summary>
 	[HttpPost("signing/preview")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Edit)]
 	public async Task<ActionResult<ApiResponse<List<EvrSigningPreviewDto>>>> Preview(EvrSigningPreviewRequest request, CancellationToken ct) =>
 		Ok(await signing.PreviewAsync(request, ct));
@@ -124,11 +143,13 @@ public class EvrReportsController(IEvrReportService reports, IEvrSigningRequestS
 		Ok(await signing.GetHeadCandidatesAsync(id, search, ct));
 
 	[HttpPost("{id:int}/signing/resend")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Edit)]
 	public async Task<ActionResult<ApiResponse>> Resend(int id, CancellationToken ct) =>
 		Ok(await signing.ResendAsync(id, ct));
 
 	[HttpPost("{id:int}/signing/void")]
+	[RequestSizeLimit(WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Edit)]
 	public async Task<ActionResult<ApiResponse>> Void(int id, EvrReasonRequest request, CancellationToken ct) =>
 		Ok(await signing.VoidAsync(id, request, ct));

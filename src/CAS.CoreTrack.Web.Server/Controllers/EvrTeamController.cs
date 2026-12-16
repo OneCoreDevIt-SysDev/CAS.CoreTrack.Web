@@ -34,12 +34,14 @@ public class EvrTeamController(IEvrTeamService team) : ApiControllerBase
 
 	/// <summary>Sign up to 10 as the named head with one signature; always 200 with each item's outcome.</summary>
 	[HttpPost("sign-many")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Team)]
 	public async Task<ActionResult<ApiResponse<EvrBulkResultDto>>> SignMany(TeamSignManyEvrRequest request, CancellationToken ct) =>
 		Ok(await team.SignManyAsync(request, ct));
 
 	/// <summary>Cancel up to 10 Issued EVRs with one reason; always 200 with each item's outcome.</summary>
 	[HttpPost("cancel-many")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Team)]
 	public async Task<ActionResult<ApiResponse<EvrBulkResultDto>>> CancelMany(TeamCancelManyEvrRequest request, CancellationToken ct) =>
 		Ok(await team.CancelManyAsync(request, ct));

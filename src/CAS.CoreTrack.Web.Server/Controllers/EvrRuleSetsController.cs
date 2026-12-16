@@ -29,6 +29,7 @@ public class EvrRuleSetsController(IEvrRuleSetService ruleSets) : ApiControllerB
 
 	/// <summary>Creates the next version (400 with every validation error at once).</summary>
 	[HttpPost]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Settings)]
 	public async Task<ActionResult<ApiResponse<EvrRuleSetDto>>> Create([FromBody] CreateEvrRuleSetRequest request, CancellationToken ct) =>
 		Ok(await ruleSets.CreateAsync(request, ct));

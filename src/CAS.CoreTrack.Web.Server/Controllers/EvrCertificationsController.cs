@@ -29,6 +29,7 @@ public class EvrCertificationsController(IEvrCertificationService certifications
 
 	/// <summary>Re-evaluates a frozen summary from attendance with the enrolment's own rule set; the reason is required.</summary>
 	[HttpPost("{enrolmentId:int}/recompute")]
+	[RequestSizeLimit(EvrReportsController.WriteRequestLimit)] // R38 (SEC M2)
 	[HasPermission(EvrPermissions.Settings)]
 	public async Task<ActionResult<ApiResponse<EvrCertificationDetailDto>>> Recompute(int enrolmentId,
 		[FromBody] RecomputeEvrCertificationRequest request, CancellationToken ct) =>

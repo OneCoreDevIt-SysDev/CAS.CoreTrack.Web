@@ -16,8 +16,12 @@ internal static class EvrRequestRules
 			.Must(ids => ids is null || ids.Distinct().Count() <= max)
 			.WithMessage(max == EvrReportMessages.MaxBulk ? EvrReportMessages.AtMost(verb) : $"Select between 1 and {max} EVRs.");
 
+	/// <summary>R38 (SEC M2): parsed once (Must + WithMessage parsed twice), keyed on the property as before.</summary>
 	public static void Cc<T>(IRuleBuilder<T, IReadOnlyList<string>?> rule) =>
-		rule.Must(cc => EvrCcEmails.Parse(cc).Error is null).WithMessage((_, cc) => EvrCcEmails.Parse(cc).Error);
+		rule.Custom((cc, context) =>
+		{
+			if (EvrCcEmails.Parse(cc).Error is { } error) context.AddFailure(error);
+		});
 }
 
 public sealed class EvrReasonRequestValidator : AbstractValidator<EvrReasonRequest>

@@ -11,22 +11,46 @@ public static partial class EvrCcEmails
 {
 	public const int Max = 10;
 	public const int MaxStoredLength = 1000;
+	public const string TooLongMessage = "A Cc address is limited to 254 characters.";
 
 	[GeneratedRegex(@"^[^@\s;,]+@[^@\s;,]+\.[^@\s;,]+$")]
 	private static partial Regex EmailPattern();
 
-	/// <summary>The cleaned list, or an empty list and the 400 message (EvrCcEmails.cs:14-27).</summary>
+	/// <summary>R38 (SEC M2): more raw entries than this (blanks and duplicates included) are refused before any is read.</summary>
+	public const int MaxRawEntries = 50;
+
+	/// <summary>R38: the longest address accepted (RFC 5321 path limit).</summary>
+	public const int MaxAddressLength = 254;
+
+	public static readonly string TooManyMessage = $"Add at most {Max} Cc addresses.";
+
+	/// <summary>
+	/// The cleaned list, or an empty list and the 400 message (EvrCcEmails.cs:14-27). R38 (SEC M2): linear and bounded -
+	/// the raw count is checked first (a list longer than <see cref="MaxRawEntries"/> is refused without reading an
+	/// entry), the loop stops as soon as the list is over a limit, each entry is at most <see cref="MaxAddressLength"/>
+	/// characters before the pattern runs, and duplicates (any case) are found through a hash set.
+	/// </summary>
 	public static (List<string> Emails, string? Error) Parse(IEnumerable<string>? raw)
 	{
+		if (raw is null) return ([], null);
+		if (raw.TryGetNonEnumeratedCount(out var count) && count > MaxRawEntries) return ([], TooManyMessage);
+
 		var emails = new List<string>();
-		foreach (var item in raw ?? [])
+		var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		var read = 0;
+		foreach (var item in raw)
 		{
+			if (++read > MaxRawEntries) return ([], TooManyMessage);
 			var email = item?.Trim();
 			if (string.IsNullOrEmpty(email)) continue;
+			// Checked before the pattern, and never echoed: the message would carry the whole entry.
+			if (email.Length > MaxAddressLength) return ([], TooLongMessage);
 			if (!EmailPattern().IsMatch(email)) return ([], $"'{email}' is not a valid email address.");
-			if (!emails.Contains(email, StringComparer.OrdinalIgnoreCase)) emails.Add(email);
+			// The first spelling of an address is kept; an eleventh distinct address stops the loop.
+			if (!seen.Add(email)) continue;
+			if (emails.Count == Max) return ([], TooManyMessage);
+			emails.Add(email);
 		}
-		if (emails.Count > Max) return ([], $"Add at most {Max} Cc addresses.");
 		if ((Join(emails)?.Length ?? 0) > MaxStoredLength) return ([], "The Cc list is too long.");
 		return (emails, null);
 	}
