@@ -46,12 +46,12 @@ const SPECS: Spec[] = [
 
 /** People the mock can name: the Team Roster leads, an OM who is every trainee's HRIS head, and two edge cases. */
 export const HEADS: EvrHeadCandidateDto[] = [
-  { employeeId: 2001, name: "Maria Santos", eid: "OPS-2001", departmentName: "HCV Support", position: "Team Lead", email: "maria.santos@example.com", hasLogin: true, isHrisHead: false, isTeamLead: false },
-  { employeeId: 2002, name: "Jose Ramos", eid: "OPS-2002", departmentName: "HCV Support", position: "Team Lead", email: "jose.ramos@example.com", hasLogin: false, isHrisHead: false, isTeamLead: false },
-  { employeeId: 2003, name: "Liza Cruz", eid: "OPS-2003", departmentName: "Telco Sales", position: "Team Lead", email: "liza.cruz@example.com", hasLogin: true, isHrisHead: false, isTeamLead: false },
-  { employeeId: 2004, name: "Paolo Reyes", eid: "OPS-2004", departmentName: "Retail Care", position: "Team Lead", email: "paolo.reyes@example.com", hasLogin: true, isHrisHead: false, isTeamLead: false },
-  { employeeId: 3001, name: "Ramon Villareal", eid: "OPS-3001", departmentName: "Operations", position: "Operations Manager", email: "ramon.villareal@example.com", hasLogin: true, isHrisHead: true, isTeamLead: false },
-  { employeeId: 3002, name: "Teresa Lim", eid: "OPS-3002", departmentName: "Operations", position: "Senior Team Lead", hasLogin: true, isHrisHead: false, isTeamLead: false },
+  { employeeId: 2001, name: "Maria Santos", eid: "OPS-2001", departmentName: "HCV Support", position: "Team Lead", email: "maria.santos@example.com", hasLogin: true, isHrisHead: false, isTeamLead: false, canBeHead: false },
+  { employeeId: 2002, name: "Jose Ramos", eid: "OPS-2002", departmentName: "HCV Support", position: "Team Lead", email: "jose.ramos@example.com", hasLogin: false, isHrisHead: false, isTeamLead: false, canBeHead: false },
+  { employeeId: 2003, name: "Liza Cruz", eid: "OPS-2003", departmentName: "Telco Sales", position: "Team Lead", email: "liza.cruz@example.com", hasLogin: true, isHrisHead: false, isTeamLead: false, canBeHead: false },
+  { employeeId: 2004, name: "Paolo Reyes", eid: "OPS-2004", departmentName: "Retail Care", position: "Team Lead", email: "paolo.reyes@example.com", hasLogin: true, isHrisHead: false, isTeamLead: false, canBeHead: false },
+  { employeeId: 3001, name: "Ramon Villareal", eid: "OPS-3001", departmentName: "Operations", position: "Operations Manager", email: "ramon.villareal@example.com", hasLogin: true, isHrisHead: true, isTeamLead: false, canBeHead: false },
+  { employeeId: 3002, name: "Teresa Lim", eid: "OPS-3002", departmentName: "Operations", position: "Senior Team Lead", hasLogin: true, isHrisHead: false, isTeamLead: false, canBeHead: false },
 ];
 
 export const APPROVER = "Template Developer";

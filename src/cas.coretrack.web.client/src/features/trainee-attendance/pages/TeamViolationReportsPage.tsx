@@ -57,7 +57,7 @@ export default function TeamViolationReportsPage() {
           onCancel={() => dialogs.open({ kind: "cancel", rows: selection.cancellable })}
         />
       ) : null}
-      <TeamDialogsHost dialogs={dialogs} />
+      <TeamDialogsHost dialogs={dialogs} onApplied={selection.deselect} />
     </div>
   );
 }

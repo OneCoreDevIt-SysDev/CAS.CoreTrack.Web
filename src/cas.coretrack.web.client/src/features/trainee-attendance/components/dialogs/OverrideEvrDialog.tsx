@@ -58,6 +58,11 @@ export function OverrideEvrDialog({ row, onClose }: { row: EvrReportRowDto; onCl
         submitLabel="Save" pendingLabel="Saving…" cancelLabel="Close" wide
         isSubmitting={dialog.isSubmitting} failure={dialog.failure} onSubmit={dialog.submit} onClose={dialog.close}
       >
+        {/* R41 (SEC L8): the memo prints all three (PENALTY, PROVISION, and the reason as its justification). */}
+        <p className="text-sm text-muted-foreground">
+          The sanction override, policy basis override and reason are printed on the memo that the trainee and their
+          immediate head see.
+        </p>
         <div className="space-y-1.5">
           <Label htmlFor={sanctionId}>Sanction override</Label>
           <Input

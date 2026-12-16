@@ -38,6 +38,8 @@ export function useTeamSelection(visible: readonly EvrTeamReportDto[]) {
     isSelected: (reportId: number) => ids.has(reportId),
     toggle: (reportId: number, on: boolean) => change([reportId], on),
     togglePage: (pageIds: readonly number[], on: boolean) => change(pageIds, on),
+    /** After a bulk action: the EVRs it was applied to leave the selection; the refused ones stay selected for a retry. */
+    deselect: (reportIds: readonly number[]) => change(reportIds, false),
     selected, signable, cancellable, clear,
   };
 }

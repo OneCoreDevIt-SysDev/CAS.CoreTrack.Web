@@ -10,18 +10,29 @@ import { EVR_REPORT_LIMITS } from "@features/trainee-attendance/schema";
 import type { EvrTeamReportDto } from "@features/trainee-attendance/types";
 
 const LISTED = 4;
+
+interface DialogProps {
+  rows: EvrTeamReportDto[];
+  dialogs: TeamDialogs;
+  /** The EVRs the action was applied to (useTeamSelection.deselect). */
+  onApplied: (reportIds: number[]) => void;
+}
 const listOf = (rows: readonly EvrTeamReportDto[]) =>
   rows.slice(0, LISTED).map((r) => r.referenceCode).join(", ") + (rows.length > LISTED ? ` and ${rows.length - LISTED} more` : "");
 
-/** One clean success is a toast; several EVRs, or anything that failed, opens the per-EVR result list. */
-function report(dialogs: TeamDialogs, title: string, outcomes: EvrOutcome[]) {
+/**
+ * One clean success is a toast; several EVRs, or anything that failed, opens the per-EVR result list. The EVRs the
+ * action was applied to (a warning included: the server counts it done) leave the selection; refused ones stay selected.
+ */
+function report(dialogs: TeamDialogs, title: string, outcomes: EvrOutcome[], onApplied: (reportIds: number[]) => void) {
+  onApplied(outcomes.filter((o) => o.tone !== "danger").map((o) => o.reportId));
   const [only] = outcomes;
   if (outcomes.length === 1 && only?.tone === "success") toast.success(only.text);
   else dialogs.showResults(title, outcomes);
 }
 
 /** Sign as Immediate Head through the shared signature dialog (Draw / Saved). Closing is refused while signing. */
-function TeamSignDialog({ rows, dialogs }: { rows: EvrTeamReportDto[]; dialogs: TeamDialogs }) {
+function TeamSignDialog({ rows, dialogs, onApplied }: DialogProps) {
   const sign = useTeamSign();
   const running = useRef(false);
   const many = rows.length > 1;
@@ -29,7 +40,7 @@ function TeamSignDialog({ rows, dialogs }: { rows: EvrTeamReportDto[]; dialogs: 
   async function submit(signature: string) {
     running.current = true;
     try {
-      report(dialogs, many ? `Sign as immediate head: ${rows.length} EVRs` : "Sign as immediate head", await sign.mutateAsync({ rows, signature }));
+      report(dialogs, many ? `Sign as immediate head: ${rows.length} EVRs` : "Sign as immediate head", await sign.mutateAsync({ rows, signature }), onApplied);
     } finally {
       running.current = false;
     }
@@ -53,7 +64,7 @@ function TeamSignDialog({ rows, dialogs }: { rows: EvrTeamReportDto[]; dialogs: 
 }
 
 /** Cancel EVR (team leads cancel Issued EVRs only): one required reason, recorded on every EVR. */
-function TeamCancelDialog({ rows, dialogs }: { rows: EvrTeamReportDto[]; dialogs: TeamDialogs }) {
+function TeamCancelDialog({ rows, dialogs, onApplied }: DialogProps) {
   const cancel = useTeamCancel();
   const many = rows.length > 1;
 
@@ -72,21 +83,21 @@ function TeamCancelDialog({ rows, dialogs }: { rows: EvrTeamReportDto[]; dialogs
       destructive
       fallback="The EVR could not be cancelled. Please try again."
       onConfirm={async (reason) =>
-        report(dialogs, many ? `Cancel EVR: ${rows.length} EVRs` : "Cancel EVR", await cancel.mutateAsync({ rows, reason }))}
+        report(dialogs, many ? `Cancel EVR: ${rows.length} EVRs` : "Cancel EVR", await cancel.mutateAsync({ rows, reason }), onApplied)}
       onClose={dialogs.close}
     />
   );
 }
 
 /** Renders the one Team Violation Reports dialog that is open; each is mounted only while open. */
-export function TeamDialogsHost({ dialogs }: { dialogs: TeamDialogs }) {
+export function TeamDialogsHost({ dialogs, onApplied }: { dialogs: TeamDialogs; onApplied: (reportIds: number[]) => void }) {
   const { dialog } = dialogs;
   if (!dialog) return null;
   switch (dialog.kind) {
     case "sign":
-      return <TeamSignDialog rows={dialog.rows} dialogs={dialogs} />;
+      return <TeamSignDialog rows={dialog.rows} dialogs={dialogs} onApplied={onApplied} />;
     case "cancel":
-      return <TeamCancelDialog rows={dialog.rows} dialogs={dialogs} />;
+      return <TeamCancelDialog rows={dialog.rows} dialogs={dialogs} onApplied={onApplied} />;
     default:
       return <OutcomeDialog title={dialog.title} outcomes={dialog.outcomes} onClose={dialogs.dismiss} />;
   }

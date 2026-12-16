@@ -115,6 +115,12 @@ function voidActive(r: EvrReportDetailDto, reason: string) {
   history(r, "SigningVoided", { headName: active.headName, reason });
 }
 
+const HEAD_OUT_OF_REACH = "Choose the trainee's default head or someone whose CoreTrack access covers this trainee (an Administrator, Operations Manager, Business Process Manager, or a lead with the trainee on their Team Roster team).";
+
+/** R37 stand-in: the default head, or someone whose access reaches the trainee (the mock: the OM, who reaches all). */
+const mayBeHead = (r: EvrReportDetailDto, headId: number) =>
+  headId !== r.employeeId && (headId === defaultHead(r)?.employeeId || HEADS.find((h) => h.employeeId === headId)?.position === "Operations Manager");
+
 function send(request: Request, id: number, headId: number | null | undefined, cc: string[]): string | null {
   const r = find(request, id);
   raced("send");
@@ -124,6 +130,7 @@ function send(request: Request, id: number, headId: number | null | undefined, c
   if (!head) throw conflict("The trainee has no team lead on the roster and no immediate head in HRIS. Choose a head.");
   if (!head.email) throw conflict("The head has no email address.");
   if (!head.hasLogin) throw conflict("The head has no CoreTrack login.");
+  if (headId && !mayBeHead(r, headId)) throw conflict(HEAD_OUT_OF_REACH);
   r.signingRequests.push({
     signingRequestId: Date.now() % 100_000, headEmployeeId: head.employeeId, headName: head.name, headEmail: head.email, ccEmails: cc,
     status: "Active", sentBy: mockUser.referenceId, sentByName: mockUser.fullName, sentAt: nowStamp(), lastSentAt: nowStamp(),
@@ -177,10 +184,20 @@ const reasonError = (reason: string | undefined) =>
   blank(reason) ? invalid({ Reason: ["A reason is required."] })
     : reason!.trim().length > 500 ? invalid({ Reason: ["The reason is limited to 500 characters."] }) : null;
 
+/** Mirrors EvrCcEmails.Parse (R38): at most 50 raw entries, 254 characters each, 10 distinct addresses ignoring case. */
 const ccError = (cc: string[] | undefined) => {
-  const bad = (cc ?? []).find((e) => !/^[^@\s;,]+@[^@\s;,]+\.[^@\s;,]+$/.test(e.trim()));
-  if (bad) return invalid({ CcEmails: [`'${bad}' is not a valid email address.`] });
-  return (cc ?? []).length > 10 ? invalid({ CcEmails: ["Add at most 10 Cc addresses."] }) : null;
+  const tooMany = invalid({ CcEmails: ["Add at most 10 Cc addresses."] });
+  if ((cc ?? []).length > 50) return tooMany;
+  const seen = new Set<string>();
+  for (const raw of cc ?? []) {
+    const email = raw.trim();
+    if (!email) continue;
+    if (email.length > 254) return invalid({ CcEmails: ["A Cc address is limited to 254 characters."] });
+    if (!/^[^@\s;,]+@[^@\s;,]+\.[^@\s;,]+$/.test(email)) return invalid({ CcEmails: [`'${email}' is not a valid email address.`] });
+    seen.add(email.toLowerCase());
+    if (seen.size > 10) return tooMany;
+  }
+  return null;
 };
 
 const signatureError = (signature: string | undefined) =>
@@ -288,7 +305,7 @@ export const evrReportHandlers = [
       const lead = defaultHead(r)?.employeeId;
       return ok(HEADS
         .filter((h) => h.employeeId !== r.employeeId && (!term || h.name.toLowerCase().includes(term) || (h.eid ?? "").toLowerCase().includes(term)))
-        .map((h) => ({ ...h, isTeamLead: h.employeeId === lead })).slice(0, 20));
+        .map((h) => ({ ...h, isTeamLead: h.employeeId === lead, canBeHead: mayBeHead(r, h.employeeId) })).slice(0, 20));
     });
   }),
 

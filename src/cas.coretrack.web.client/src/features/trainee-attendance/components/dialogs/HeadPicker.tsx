@@ -6,17 +6,21 @@ import { StatusBadge } from "@shared/coretrack/components/StatusBadge";
 import { useEvrHeadCandidates } from "@features/trainee-attendance/queries";
 import type { EvrHeadCandidateDto } from "@features/trainee-attendance/types";
 
-/** Why a candidate cannot be chosen: the server's precheck needs an e-mail address and a CoreTrack login. */
+/**
+ * Why a candidate cannot be chosen: the server's precheck needs an e-mail address and a CoreTrack login, and (ruling
+ * R37) the head must be the default head or someone whose access covers the trainee (`canBeHead`).
+ */
 function unavailable(c: EvrHeadCandidateDto): string | null {
   if (!c.email) return "No email address";
   if (!c.hasLogin) return "No CoreTrack login";
+  if (!c.canBeHead) return "Their access does not cover this trainee";
   return null;
 }
 
 /**
  * "Choose another" head for one EVR (GET signing/head-candidates?search=, at most 20): name or EID search, the
- * trainee's Team Roster lead and HRIS head tagged. Candidates without an e-mail or a login are listed but cannot be
- * picked, as in the old portal.
+ * trainee's Team Roster lead and HRIS head tagged. Candidates without an e-mail or a login, or (R37) outside the
+ * trainee's reach, are listed but cannot be picked; the send's own 409 text still shows in the dialog.
  */
 export function HeadPicker({ reportId, onChoose }: { reportId: number; onChoose: (head: EvrHeadCandidateDto) => void }) {
   const [search, setSearch] = useState("");

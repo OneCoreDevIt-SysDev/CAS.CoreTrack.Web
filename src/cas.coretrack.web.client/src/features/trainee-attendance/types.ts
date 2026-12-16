@@ -669,6 +669,11 @@ export interface EvrHeadCandidateDto {
   hasLogin: boolean;
   isHrisHead: boolean;
   isTeamLead: boolean;
+  /**
+   * Ruling R37: a send accepts this person as head - the trainee's default head, or someone whose CoreTrack access
+   * covers the trainee. Anyone else is refused with 409.
+   */
+  canBeHead: boolean;
 }
 
 // ---- My EVRs, the EVR sign page and Team Violation Reports (Task 4b; EvrReportDtos.cs) -----------------------------

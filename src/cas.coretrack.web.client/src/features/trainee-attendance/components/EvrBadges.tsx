@@ -7,10 +7,14 @@ export function LevelBadge({ level }: { level: number }) {
   return <StatusBadge status={levelLabel(level)} tone={levelTone(level)} className={level >= 4 ? LEVEL4_SOLID_CLASS : undefined} />;
 }
 
-/** The Tracker status pill; Excluded reads "Removed", with the end reason as its tooltip when there is one. */
+/**
+ * The Tracker status pill. Excluded reads "Removed" with the tooltip "Removed from the Tracker": `endReason` is an early
+ * end's reason, not the removal reason (which the row does not carry), so it is shown for the other statuses only.
+ */
 export function TrackerStatusBadge({ status, endReason }: { status: string; endReason?: string | null }) {
+  const title = status === "Excluded" ? "Removed from the Tracker" : endReason ?? undefined;
   return (
-    <span title={endReason ?? undefined}>
+    <span title={title}>
       <StatusBadge status={trackerStatusLabel(status)} tone={trackerStatusTone(status)} />
     </span>
   );

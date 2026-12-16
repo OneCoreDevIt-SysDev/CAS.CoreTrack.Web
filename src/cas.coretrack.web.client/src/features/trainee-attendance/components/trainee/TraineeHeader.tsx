@@ -41,7 +41,8 @@ export function TraineeHeader({ detail, canExtend, canRemove, onExtend, onRemove
         ),
       }}
       notice={
-        removed ? <Notice>Removed from the Tracker{t.endReason ? `: ${t.endReason}` : ""}. Attendance is no longer tracked.</Notice>
+        // The removal reason is not in the DTO (endReason is an early end's reason): the notice names no reason.
+        removed ? <Notice>Removed from the Tracker. Attendance is no longer tracked.</Notice>
           : t.trackerStatus === "Finalising" ? <Notice>Period ended. The summary is recorded {detail.finaliseOn ? `on ${shortDate(detail.finaliseOn)}` : "on the next detection run"}.</Notice>
           : null
       }
